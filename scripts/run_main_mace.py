@@ -499,6 +499,7 @@ def plt_circle(x, y, r, color, alpha):
 def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
               timestep_fs=1.0, seed=42, grid=4, prepare=True,
               md_log=None, nx=None, ny=None, nz=None, kind='a1',
+    chamfer=None,
               pre_eq_steps=4000, a_ang=None, b_ang=None, c_ang=None,
                   aniso=False, system='fept', resume=None, ckpt_dir=None,
                   mc_interval=0, mc_attempts=10,
@@ -526,7 +527,8 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
     nz = int(nz or grid)
     datafile = lmp.gen_structure(comp, nx=nx, ny=ny, nz=nz,
                                  a_ang=a_ang, b_ang=b_ang, c_ang=c_ang,
-                                 force=prepare, kind=kind, system=system)
+                                 force=prepare, kind=kind, system=system,
+                                 chamfer=chamfer)
     atoms = read_lammps_data(datafile)
     atoms.calc = calc
     # Lattice sublattices must be identified on the structure AS WRITTEN:
@@ -773,9 +775,13 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
                 done, _plan_total), flush=True)
             a_now = (4.0 * atoms.get_volume() / len(atoms)) ** (1.0 / 3.0)
             p_now = pressure_bar(atoms)
-            if (a_prev is not None and done >= 1000
-                    and abs(a_now - a_prev) < 5.0e-3
-                    and abs(p_now) < 1500.0):
+            # settled: da below the barostat noise floor for this cell
+            # size and P within warm-up tolerance. 1500 A-step floor +
+            # 0.015 A delta keeps 32-atom cells from always hitting the
+            # 4000 cap; [eq] extension still guards the production gate.
+            if (a_prev is not None and done >= 1500
+                    and abs(a_now - a_prev) < 1.5e-2
+                    and abs(p_now) < 3000.0):
                 settled = True
                 break
             a_prev = a_now
@@ -1370,6 +1376,7 @@ def _mp_worker(tasks, out_queue, model, device, compile_mode, precision,
                     calc, comp, T, eq_steps, prod_steps, interval,
                     seed=base_seed, grid=max(nx, ny, nz), prepare=False,
                     md_log=md_log, nx=nx, ny=ny, nz=nz, kind=cell_kind,
+                    chamfer=getattr(args, 'chamfer', 0.0) or 0.0,
                     pre_eq_steps=pre_eq_steps,
                     a_ang=a_ang, b_ang=b_ang, c_ang=c_ang, aniso=aniso,
                     system=system)
@@ -1422,6 +1429,9 @@ def main():
                     help='barostat-only warm-up steps before eq (0 = off); '
                          'relaxes the volume so the statistics window is '
                          'not taken while the cell is still moving')
+    ap.add_argument('--chamfer', type=float, default=0.0,
+                    help='octagonal prism: cut depth as fraction of '
+                         'min(lx,ly); 0.2929 = regular octagon')
     ap.add_argument('--kind', default='a1', choices=['a1', 'l10', 'l12'],
                     help="cell kind: 'a1' random fcc solid solution, "
                          "'l10' ordered CuAu-I (requires x_Pt=0.5)")
@@ -1637,7 +1647,8 @@ def main():
         for comp in {c for c, _ in tasks}:
             lmp.gen_structure(comp, nx=nx, ny=ny, nz=nz, force=True,
                               kind=cell_kind, a_ang=a_ang, b_ang=b_ang,
-                              c_ang=c_ang, system=system)
+                              c_ang=c_ang, system=system,
+                              chamfer=getattr(args, 'chamfer', 0.0) or 0.0)
         from multiprocessing import get_context
         ctx = get_context('spawn')
         q = ctx.Queue()

@@ -68,7 +68,11 @@ def test_ortho_box_preset_is_in_the_ui():
     # the preset sets three DIFFERENT axes (3 x 4 x 5)
     assert 'orthonew: [3, 4, 5]' in html
     assert "setBoxKind('orthonew')" in html
-    assert 'Ортогональная' in html
+    assert 'Орторомбическая' in html
+    # octagonal prism preset: square block, four vertical edges cut
+    assert 'octa: [4, 4, 4]' in html
+    assert "setBoxKind('octa')" in html
+    assert 'Октагональная' in html
     # the XYZ download button exists and points at the server endpoint
     assert "location.href = '/api/xyz'" in html
     assert '⬇ XYZ (траектория)' in html

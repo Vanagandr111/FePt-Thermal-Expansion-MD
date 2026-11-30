@@ -320,7 +320,7 @@ FORM = {
     # 'a1' = random fcc solid solution, 'l10' = ordered CuAu-I (x_Pt = 0.5).
     # nx/ny/nz are per-axis replications: equal -> cubic, different ->
     # orthorhombic box (nx*a x ny*a x nz*c).
-    'cell_kind': 'a1', 'nx': 4, 'ny': 4, 'nz': 4,
+    'cell_kind': 'a1', 'nx': 4, 'ny': 4, 'nz': 4, 'chamfer': 0.0,
     # explicit lattice constants in Angstrom (0 = auto/seed). The box is
     # nx*a x ny*b x nz*c, so the user can ask for exact a, b and c instead
     # of a seed multiplied by an integer number of cells.
@@ -813,7 +813,7 @@ FORM_KEYS = ('mode', 'model', 'device', 'precision', 'comp', 'grid', 'temps',
              'eq', 'prod',
              'seed', 'elem_a', 'elem_b',
              # cell shape: kind of lattice + per-axis replication
-             'cell_kind', 'nx', 'ny', 'nz',
+             'cell_kind', 'nx', 'ny', 'nz', 'chamfer',
              'a_ang', 'b_ang', 'c_ang', 'aniso', 'system')
 
 
@@ -1929,6 +1929,11 @@ def start_run(params):
     ny = max(1, min(12, int(merged.get('ny') or grid)))
     nz = max(1, min(12, int(merged.get('nz') or grid)))
     cell_kind = str(merged.get('cell_kind') or 'a1').lower()
+    try:
+        chamfer = float(merged.get('chamfer') or 0.0)
+    except (TypeError, ValueError):
+        chamfer = 0.0
+    chamfer = max(0.0, min(0.45, chamfer))
     if cell_kind not in ('a1', 'l10', 'l12'):
         cell_kind = 'a1'
     if cell_kind == 'l12' and min(abs(comp - 0.25),
@@ -2026,7 +2031,8 @@ def start_run(params):
                 '--comps', str(comp), '--temps'] + [str(t) for t in temps] + \
                ['--grid', str(max(nx, ny, nz)),
                 '--nx', str(nx), '--ny', str(ny), '--nz', str(nz),
-                '--kind', cell_kind, '--system', system,
+                '--kind', cell_kind, '--chamfer', str(chamfer),
+                '--system', system,
                 '--eq', str(eq), '--prod', str(prod),
                 '--seed', str(seed), '--out', outdir]
         _resume = merged.get('resume') or FORM.get('resume')
@@ -2155,14 +2161,6 @@ def start_run(params):
                 RUN['lmp'] = m_lmp.group(1)
             if '[preflight] torch.compile disabled' in line:
                 RUN['compile_off'] = True
-            if pt_re.match(line):
-                RUN['done_points'] += 1
-                RUN['prog_step'] = 0
-                RUN['prog_total'] = 0
-                RUN['prog_phase'] = ''
-                log('[gui] point done {}/{}'.format(
-                    RUN['done_points'], RUN['plan_total']))
-                continue
             m = ms_re.search(line)
             if m and RUN.get('mode') == 'mace':
                 # auto-calibration: every finished production window
@@ -2179,6 +2177,14 @@ def start_run(params):
                                 m.group(1)))
                 except Exception as e:
                     log('[gui] estimator update failed: ' + str(e))
+            if pt_re.match(line):
+                RUN['done_points'] += 1
+                RUN['prog_step'] = 0
+                RUN['prog_total'] = 0
+                RUN['prog_phase'] = ''
+                log('[gui] point done {}/{}'.format(
+                    RUN['done_points'], RUN['plan_total']))
+                continue
         proc.wait()
         RUN['proc'] = None
         RUN['running'] = False
@@ -2292,7 +2298,7 @@ def progress_summary():
 
 
 # --------------------- app status (ok / warn / error / update) ----------
-APP_VERSION = '2.4.9'
+APP_VERSION = '2.4.10'
 
 # UI languages. Russian is the default AND the only one shipped today;
 # the selector reads this table, so adding a locale is one tuple.

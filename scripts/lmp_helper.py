@@ -307,7 +307,7 @@ SEED_C_OVER_A = None
 
 def gen_structure(comp, nx=8, ny=8, nz=8, force=False, lc=None,
                   kind=None, c_over_a=None, a_ang=None, b_ang=None,
-                  c_ang=None, system='fept'):
+                  c_ang=None, system='fept', chamfer=None):
     """Generate structure via gen_structure.py.
 
     force=True = regenerate even if it exists. lc = explicit seed lattice
@@ -331,8 +331,13 @@ def gen_structure(comp, nx=8, ny=8, nz=8, force=False, lc=None,
             float(a_ang or 0), float(b_ang or 0), float(c_ang or 0))
     # a Cu cell must never be served from the Fe-Pt cache (and vice versa)
     prefix = 'data.cu' if system == 'cu' else 'data.fept'
-    outfile = os.path.join(DATA_DIR, '{}_{}_c{:.2f}_{}x{}x{}{}.lmp'
-                           .format(prefix, kind, comp, nx, ny, nz, ax_tag))
+    # a chamfered (octagonal) cell must never be served from the
+    # rectangular cache of the same nx x ny x nz
+    oct_tag = '_octa' if float(chamfer or 0) > 0 else ''
+    outfile = os.path.join(DATA_DIR,
+                           '{}_{}_c{:.2f}_{}x{}x{}{}{}.lmp'
+                           .format(prefix, kind, comp, nx, ny, nz,
+                                   ax_tag, oct_tag))
     if os.path.exists(outfile):
         if not force:
             return outfile
@@ -359,7 +364,8 @@ def gen_structure(comp, nx=8, ny=8, nz=8, force=False, lc=None,
     def _do_generate(target):
         _gen(int(nx), int(ny), int(nz), float(comp), target,
              lc_override=lc, kind=kind, c_over_a=c_over_a,
-             a_ang=a_ang, b_ang=b_ang, c_ang=c_ang, system=system)
+             a_ang=a_ang, b_ang=b_ang, c_ang=c_ang, system=system,
+             chamfer=chamfer)
 
     try:
         try:

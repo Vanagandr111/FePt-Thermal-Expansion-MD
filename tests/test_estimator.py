@@ -47,9 +47,11 @@ def test_estimate_uncalibrated_guess_mace_cuda():
     assert r['confidence'] == 'guess'
     assert r['natoms'] == 256
     assert r['points'] == 2
-    assert r['steps'] == 2 * 1500
-    # guess: 54.4 ms/step * 3000 steps * 1.6 overhead + 2 * 60 s compile
-    assert abs(r['seconds'] - (3000 * 54.4 / 1000 * 1.6 + 120)) < 1.0
+    # warm-up is part of the budget now: 400000//256 = 1562 steps
+    assert r['pre_eq'] == 1562
+    assert r['steps'] == (1562 + 500 + 1000) * 2
+    # guess: 54.4 ms/step * steps * 1.6 overhead + 2 * 60 s compile
+    assert abs(r['seconds'] - (r['steps'] * 54.4 / 1000 * 1.6 + 120)) < 1.0
     # guess too is topped up: safety margin AND the default precision
     # (fp16 is the recommended default everywhere)
     assert r['precision'] == 'fp16'
@@ -98,8 +100,10 @@ def test_estimate_lammps_forces_cpu():
     assert r['confidence'] == 'guess'
     # lammps has no compile cost and forces device=cpu
     assert r['vram_mb'] == 0
-    # 2 points * 7000 steps * 2 ms = 28 s (no overhead applied twice)
-    assert abs(r['md_seconds'] - 28.0) < 0.01
+    # warm-up (floor 1200 for a huge cell) + 2 points * 7000 steps
+    # * 2 ms = 32.8 s (no overhead applied twice)
+    assert r['pre_eq'] == 1200
+    assert abs(r['md_seconds'] - 32.8) < 0.01
 
 
 def test_fits_memory_thresholds():

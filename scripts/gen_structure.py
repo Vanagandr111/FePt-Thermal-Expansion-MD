@@ -164,7 +164,7 @@ def _l12_types(natoms_total, comp_pt):
 # errors: ValueError on unknown kind / L1_0 with x_Pt != 0.5
 def generate_structure(nx, ny, nz, comp_pt, outfile, lc_override=None,
                        kind='a1', c_over_a=None, a_ang=None, b_ang=None,
-                       c_ang=None, system='fept'):
+                       c_ang=None, system='fept', chamfer=None):
     """Generate a supercell data file.
 
     Parameters
@@ -277,6 +277,32 @@ def generate_structure(nx, ny, nz, comp_pt, outfile, lc_override=None,
     # cell must not carry vacuum layers along the short axes.
     lx, ly, lz = nx * a, ny * b, nz * c
 
+    # Octagonal prism: chamfer the four VERTICAL edges of the block
+    # (45-degree cuts, seen from above as a STOP sign). chamfer is
+    # the cut depth as a fraction of min(lx, ly); 0.2929 makes the
+    # eight sides of the octagon equal. The periodic box itself
+    # stays rectangular - only atoms near the four corners go.
+    if chamfer:
+        d = float(chamfer) * min(lx, ly)
+        keep = []
+        for _i, (_aid, _x, _y, _z) in enumerate(atoms):
+            if (_x + _y < d or (lx - _x) + _y < d
+                    or _x + (ly - _y) < d
+                    or (lx - _x) + (ly - _y) < d):
+                continue
+            keep.append(_i)
+        if keep and len(keep) < len(atoms):
+            atoms = [atoms[i] for i in keep]
+            types = [types[i] for i in keep]
+            natoms_total = len(atoms)
+            if system != 'cu':
+                n_fe = sum(1 for t in types if t == 1)
+                n_pt = sum(1 for t in types if t == 2)
+            print('  [octa] chamfer {:.3f} x min(lx,ly) = {:.3f} A -> '
+                  'kept {} of {} atoms (four vertical edges cut)'
+                  .format(float(chamfer), d, natoms_total,
+                          4 * nx * ny * nz))
+
     with open(outfile, 'w') as f:
         label = {'l10': 'L1_0', 'l12': 'L1_2'}.get(kind, 'fcc(A1)')
         # element list goes on the SECOND line: the first line stays the
@@ -315,6 +341,9 @@ def main(argv=None):
     ap.add_argument('outfile')
     ap.add_argument('lc', nargs='?', type=float, default=None,
                     help='seed lattice constant a in Angstrom (optional)')
+    ap.add_argument('--chamfer', type=float, default=0.0,
+                    help='cut the four vertical edges: fraction of '
+                         'min(lx,ly), 0.2929 = regular octagon')
     ap.add_argument('--kind', default='a1', choices=KINDS,
                     help='a1 = random fcc solution, l10 = ordered CuAu-I '
                          '(x_Pt=0.5), l12 = ordered Cu3Au '
@@ -333,7 +362,8 @@ def main(argv=None):
                            lc_override=args.lc, kind=args.kind,
                            a_ang=args.a_ang, b_ang=args.b_ang,
                            c_ang=args.c_ang,
-                           c_over_a=args.c_over_a, system=args.system)
+                           c_over_a=args.c_over_a, system=args.system,
+                           chamfer=args.chamfer)
     except ValueError as e:
         print('error: {}'.format(e), file=sys.stderr)
         return 2

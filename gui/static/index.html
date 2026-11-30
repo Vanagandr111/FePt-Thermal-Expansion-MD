@@ -336,11 +336,27 @@ button.lamp-r { color:#ff7a7a !important; animation:lampr .8s ease-in-out infini
   border-color: #e0566b; color: #ffe9ed; }
 .act.danger:hover { background: linear-gradient(180deg, #d64559, #a12638); }
 .act.danger:disabled { opacity: .45; filter: grayscale(.4); }
-/* run progress: gradient strip like a real loader */
-#pg-bar { background: linear-gradient(90deg, #2ee6a6 0%, #38b6ff 50%,
+/* run progress: game-style loader - striped track, glow, motion */
+#prog-card .bar { position: relative; display: block; height: 14px;
+  border-radius: 99px; overflow: hidden; background: #0a0f1a;
+  border: 1px solid #1d2942;
+  box-shadow: inset 0 1px 3px rgba(0,0,0,.6); }
+#pg-bar { position: relative; height: 100%; border-radius: 99px;
+  background: linear-gradient(90deg, #2ee6a6 0%, #38b6ff 50%,
   #a06bff 100%); background-size: 200% 100%; animation: pgflow 2.4s
-  linear infinite; box-shadow: 0 0 8px rgba(56,182,255,.55); }
+  linear infinite, pgshine 1.1s linear infinite;
+  box-shadow: 0 0 10px rgba(56,182,255,.65),
+  0 0 22px rgba(160,107,255,.35);
+  transition: width .5s ease; }
+#pg-bar::after { content: ''; position: absolute; inset: 0;
+  background: repeating-linear-gradient(115deg,
+    rgba(255,255,255,0) 0 10px, rgba(255,255,255,.22) 10px 20px);
+  background-size: 40px 100%; animation: pgstripes .9s linear infinite;
+  mix-blend-mode: screen; }
 @keyframes pgflow { to { background-position: -200% 0; } }
+@keyframes pgstripes { to { background-position: 40px 0; } }
+@keyframes pgshine { 0%,100% { filter: brightness(1); }
+  50% { filter: brightness(1.25); } }
 #pg-pct { font-weight: 700; color: #7db4ff; font-size: 12px;
   min-width: 46px; text-align: right; }
 /* framed, numbered model catalog */
@@ -410,6 +426,7 @@ canvas.pulse{width:100%;height:auto;background:#0d141b;border:1px solid #1d2b38;
 .boxkind-grid{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px}
 .boxkind-grid button{padding:4px 8px;font-size:11px;border:1px solid #2c4358;border-radius:4px;background:#16232f;color:#cfe2f2;cursor:pointer}
 .boxkind-grid button:hover{background:#22374a}
+.ph-note{margin:6px 0 16px;color:#9db6c8;font:12.5px/1.65 sans-serif;max-width:1180px}
 .q{display:inline-flex;width:15px;height:15px;align-items:center;justify-content:center;border-radius:50%;background:#1d2b38;color:#8fb6d6;font:10px/1 sans-serif;cursor:help;margin-left:5px;position:relative;border:1px solid #2c4358;vertical-align:middle}
 .q:hover{background:#26405a;color:#fff}
 .q::after{content:attr(data-tip);position:absolute;left:-4px;top:20px;z-index:60;width:270px;padding:8px 10px;background:#0e1a24;border:1px solid #2c4358;border-radius:6px;color:#d5e3ef;font:11px/1.45 sans-serif;white-space:normal;text-align:left;opacity:0;pointer-events:none;transition:opacity .12s;box-shadow:0 6px 18px rgba(0,0,0,.55)}
@@ -533,8 +550,7 @@ canvas.pulse{width:100%;height:auto;background:#0d141b;border:1px solid #1d2b38;
   <button id="tab-prof" onclick="tab('prof')">Диагностика</button>
   <button id="tab-deps" onclick="tab('deps')">Зависимости</button>
   <button id="tab-trace" onclick="tab('trace')">Методика расчёта</button>
-  <button id="tab-journal" onclick="tab('journal')">Журнал расчёта</button>
-  <button id="tab-phases" onclick="tab('phases')">Фазы</button>
+    <button id="tab-phases" onclick="tab('phases')">Фазы</button>
   <button id="tab-about" onclick="tab('about')">О программе</button>
   <label class="ctoggle" id="compact-wrap"
          title="Компактный режим: свернуть карточки во всех вкладках — только нужное"
@@ -675,6 +691,7 @@ canvas.pulse{width:100%;height:auto;background:#0d141b;border:1px solid #1d2b38;
                  title="Целевое число атомов — подберём ближайшую кубическую сетку"
                  oninput="atomsEdited()" placeholder="атомов">
         </div>
+        <input type="hidden" id="chamfer" value="0">
         <details class="boxkind" id="boxkind">
           <summary>Тип бокса — выбрать готовый</summary>
           <div class="boxkind-grid">
@@ -685,7 +702,13 @@ canvas.pulse{width:100%;height:auto;background:#0d141b;border:1px solid #1d2b38;
             <button type="button" onclick="setBoxKind('orthonew')"
               title="Все три оси разные: 3 x 4 x 5 — ячейка строго
               орторомбическая, в 3D-виде видны настоящие пропорции
-              (не куб и не тетрагональная)">Ортогональная</button>
+              (не куб и не тетрагональная)">Орторомбическая</button>
+            <button type="button" onclick="setBoxKind('octa')"
+              title="Восьмиугольная (октагональная) призма: у
+              квадратного блока срезаны четыре вертикальных угла
+              под 45° — сверху знак STOP, по бокам восемь граней.
+              Атомы в углах удаляются, бокс остаётся периодическим.
+              Сетка 4 x 4 x 4.">Октагональная</button>
           </div>
           <div class="hint">Числа сетки подставятся сами; после этого их можно
             править вручную — бокс останется тем, что записан в полях.</div>
@@ -922,6 +945,23 @@ canvas.pulse{width:100%;height:auto;background:#0d141b;border:1px solid #1d2b38;
   </div>
   <div class="cview" data-zone="warn"></div>
   <div style="margin:4px 0 10px;text-align:right"><button class="ghost tiny" onclick="copyConsole('warn')">⧉ скопировать лог</button></div>
+  <div class="card">
+    <h3>Журнал расчёта</h3>
+    <div class="prow" id="jfilters">
+      <button class="act" data-f="all" onclick="setJFilter('all')">ВСЕ</button>
+      <button data-f="info" onclick="setJFilter('info')">INFO</button>
+      <button data-f="phys" onclick="setJFilter('phys')">PHYSICS-CHECK</button>
+      <button data-f="warning" onclick="setJFilter('warning')">WARNING</button>
+      <button data-f="error" onclick="setJFilter('error')">ERROR</button>
+      <input id="jsearch" placeholder="поиск по журналу…" style="min-width:220px"
+             oninput="JLOG_Q=this.value;renderJournal()">
+      <span id="jcount" class="fsub"></span>
+      <button onclick="renderJournal()">Обновить</button>
+    </div>
+    <div id="journal" class="jbox"></div>
+    <div class="fsub">PHYSICS-CHECK — строки статики 0 K, гейта давления и баростата;
+    WARNING и ERROR подсвечены цветом.</div>
+  </div>
 </section>
 
 <!-- ======================= DEPS ======================= -->
@@ -1082,29 +1122,11 @@ canvas.pulse{width:100%;height:auto;background:#0d141b;border:1px solid #1d2b38;
     <div id="filelist" class="filelist">—</div>
   </div>
 </section>
-<section id="sec-journal" class="hidden">
-  <div class="card">
-    <h3>Журнал расчёта</h3>
-    <div class="prow" id="jfilters">
-      <button class="act" data-f="all" onclick="setJFilter('all')">ВСЕ</button>
-      <button data-f="info" onclick="setJFilter('info')">INFO</button>
-      <button data-f="phys" onclick="setJFilter('phys')">PHYSICS-CHECK</button>
-      <button data-f="warning" onclick="setJFilter('warning')">WARNING</button>
-      <button data-f="error" onclick="setJFilter('error')">ERROR</button>
-      <input id="jsearch" placeholder="поиск по журналу…" style="min-width:220px"
-             oninput="JLOG_Q=this.value;renderJournal()">
-      <span id="jcount" class="fsub"></span>
-      <button onclick="renderJournal()">Обновить</button>
-    </div>
-    <div id="journal" class="jbox"></div>
-    <div class="fsub">PHYSICS-CHECK — строки статики 0 K, гейта давления и баростата;
-    WARNING и ERROR подсвечены цветом.</div>
-  </div>
-</section>
+
 <section id="sec-phases" class="hidden">
   <div class="card">
     <h3>Фазы: свободная энергия и порядок</h3>
-    <div class="q">
+    <div class="ph-note">
       G(T) — квазигармоническое сравнение двух фаз одного состава:
       E0(V) после релаксации + фононная F_vib(T) + конфигурационный
       F_conf для разупорядоченной A1. Температура перехода T_tr — точка
@@ -1851,6 +1873,7 @@ function collectForm() {
     nx: +$('nx').value || 4,
     ny: +$('ny').value || 4,
     nz: +$('nz').value || 4,
+    chamfer: +($('chamfer') ? $('chamfer').value : 0) || 0,
     a_ang: +($('a_ang') ? $('a_ang').value : 0) || 0,
     b_ang: +($('b_ang') ? $('b_ang').value : 0) || 0,
     c_ang: +($('c_ang') ? $('c_ang').value : 0) || 0,
@@ -1963,9 +1986,12 @@ function seedModeChanged() {
 /* box presets: the numbers are a starting point, the fields stay editable */
 function setBoxKind(k) {
   const n = {cube: [4, 4, 4], ortho: [3, 4, 4], film: [4, 4, 1],
-             column: [3, 3, 6], orthonew: [3, 4, 5]}[k];
+             column: [3, 3, 6], orthonew: [3, 4, 5],
+             octa: [4, 4, 4]}[k];
   if (!n) return;
   ['nx', 'ny', 'nz'].forEach((id, i) => { if ($(id)) $(id).value = n[i]; });
+  // octagon only when its own preset is on; any other preset clears it
+  if ($('chamfer')) $( 'chamfer').value = (k === 'octa') ? '0.2929' : '0';
   atomCount();
   const box = $('boxkind');
   if (box) box.open = false;
@@ -2050,6 +2076,21 @@ async function pollProgress() {
   try {
     const p = await (await fetch('/api/progress')).json();
     runLamp(p);
+    // while the run goes the plan card is noise: only the FACT
+    // card stays (elapsed / time left / loader); when the run
+    // ends, re-ask the server so the estimate reflects the fresh
+    // auto-calibration points the run just wrote.
+    const est = $('est-card');
+    if (est) {
+      if (p.running) {
+        est.style.display = 'none';
+        estHiddenByRun = true;
+      } else if (estHiddenByRun) {
+        estHiddenByRun = false;
+        est.style.display = '';
+        updateEstimate();
+      }
+    }
     const card = $('prog-card');
     const seen = p.done > 0 || p.running;
     card.style.opacity = seen ? '1' : '0.55';
@@ -2063,7 +2104,7 @@ async function pollProgress() {
     $('pg-elapsed').textContent = p.elapsed_s > 0
       ? fmtDurP(p.elapsed_s) : '—';
     $('pg-bar').style.width = Math.min(100, p.pct || 0) + '%';
-    if (running) {
+    if (running || p.running) {
       const legs = (p.legs_total || 1);
       let st = legs > 1
         ? 'идёт… расчёт ' + p.leg + ' из ' + legs
@@ -2088,6 +2129,7 @@ async function pollProgress() {
    finished OK; the green one is acknowledged 5 s after the user opens
    the Results tab (see tab()). */
 let lampWasRunning = false;
+let estHiddenByRun = false;
 function runLamp(p) {
   if (p.running) {
     lampWasRunning = true;
@@ -2721,7 +2763,7 @@ function renderConsoles() {
     box.appendChild(frag);
     box.scrollTop = box.scrollHeight;
   });
-  if (!$('sec-journal') || !$('sec-journal').classList.contains('hidden')) {
+  if (!$('sec-prof') || !$('sec-prof').classList.contains('hidden')) {
     renderJournal();
   }
 }

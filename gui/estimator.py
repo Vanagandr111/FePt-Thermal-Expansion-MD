@@ -139,7 +139,12 @@ def estimate(profile, mode, device, grid, temps, eq, prod, precision='fp16',
     except Exception:
         ntemps = 1
     ntemps = max(1, ntemps)
-    steps = (int(eq) + int(prod)) * ntemps
+    # the engine warms the barostat BEFORE the statistics window:
+    # pre_eq_budget(4000, n) = max(1200, min(4000, 400000//n)).
+    # Without it the estimate was ~3-4x low (the customer kept
+    # seeing '2-3 minutes' for runs that really take much longer).
+    pre_eq = max(1200, min(4000, 400000 // max(1, int(n))))
+    steps = (pre_eq + int(eq) + int(prod)) * ntemps
 
     guess = GUESS.get(mode, GUESS['mace']).get(
         device, GUESS['mace']['cuda'])
@@ -185,6 +190,7 @@ def estimate(profile, mode, device, grid, temps, eq, prod, precision='fp16',
     return {
         'natoms': n,
         'points': ntemps,
+        'pre_eq': pre_eq,
         'steps': steps,
         'ms_step': round(ms, 2),
         'seconds': round(seconds, 1),
