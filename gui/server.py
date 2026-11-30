@@ -2292,7 +2292,7 @@ def progress_summary():
 
 
 # --------------------- app status (ok / warn / error / update) ----------
-APP_VERSION = '2.4.8'
+APP_VERSION = '2.4.9'
 
 # UI languages. Russian is the default AND the only one shipped today;
 # the selector reads this table, so adding a locale is one tuple.
@@ -3672,6 +3672,49 @@ class Handler(BaseHTTPRequestHandler):
                                 'qha_files': qh[-3:] if qh else [],
                         'qerr': _qerr,
                                 'order_files': oo[-3:] if oo else []}})
+            return
+        if path == '/api/xyz':
+            # newest extended-XYZ trajectory of the last run ->
+            # browser download (OVITO/VMD/ASE read it as-is)
+            _out = RUN.get('outdir') or ''
+            _xy = sorted(glob.glob(os.path.join(_out, 'md_*.xyz')),
+                         key=os.path.getmtime) if _out else []
+            if not _xy:
+                # no run in this session: same fallback as
+                # /api/results - newest trajectory in any result
+                # folder, so the button works after a restart
+                _best, _bt = [], 0.0
+                try:
+                    _names = os.listdir(PROJ)
+                except OSError:
+                    _names = []
+                for _n in _names:
+                    _cand = os.path.join(PROJ, _n)
+                    for _f in glob.glob(os.path.join(
+                            _cand, 'md_*.xyz')):
+                        try:
+                            _t = os.path.getmtime(_f)
+                        except OSError:
+                            continue
+                        if _t > _bt:
+                            _best, _bt = _f, _t
+                _xy = [_best] if _best else []
+            if not _xy:
+                self._json({'ok': False,
+                            'error': 'файлов .xyz ещё нет - '
+                                     'запусти расчёт'}, 404)
+                return
+            with open(_xy[-1], 'rb') as _f:
+                _blob = _f.read()
+            self.send_response(200)
+            self.send_header('Content-Type',
+                             'text/plain; charset=utf-8')
+            self.send_header(
+                'Content-Disposition', 'attachment; filename="{}"'
+                .format(os.path.basename(_xy[-1])))
+            self.send_header('Content-Length', str(len(_blob)))
+            self.end_headers()
+            self.wfile.write(_blob)
             return
         if path == '/api/files':
             try:

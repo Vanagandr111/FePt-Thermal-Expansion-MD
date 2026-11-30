@@ -682,6 +682,10 @@ canvas.pulse{width:100%;height:auto;background:#0d141b;border:1px solid #1d2b38;
             <button type="button" onclick="setBoxKind('ortho')">Орторомбический</button>
             <button type="button" onclick="setBoxKind('film')">Плёнка (z = 1)</button>
             <button type="button" onclick="setBoxKind('column')">Столбик (x = y)</button>
+            <button type="button" onclick="setBoxKind('orthonew')"
+              title="Все три оси разные: 3 x 4 x 5 — ячейка строго
+              орторомбическая, в 3D-виде видны настоящие пропорции
+              (не куб и не тетрагональная)">Ортогональная</button>
           </div>
           <div class="hint">Числа сетки подставятся сами; после этого их можно
             править вручную — бокс останется тем, что записан в полях.</div>
@@ -808,6 +812,10 @@ canvas.pulse{width:100%;height:auto;background:#0d141b;border:1px solid #1d2b38;
         <button class="ghost" onclick="exportXlsx()"
           title="Таблица + нативные диаграммы Excel (редактируемые) — в один файл">📦 Excel (таблица+графики)</button>
         <button class="ghost" onclick="openResFile('all_results.csv')">⬇ CSV</button>
+        <button class="ghost" onclick="downloadXyz()"
+          title="Траектория МД в стандартном формате extended XYZ:
+          открывается в OVITO, VMD, ASE, CrystalMaker и других —
+          один файл .xyz на расчёт">⬇ XYZ (траектория)</button>
         <button class="ghost" onclick="$(&quot;import-file&quot;).click()"
           title="Открыть .xlsx или файл результатов и визуализировать его здесь">Загрузить данные / визуализировать 📝</button>
         <input type="file" id="import-file" style="display:none"
@@ -1955,7 +1963,7 @@ function seedModeChanged() {
 /* box presets: the numbers are a starting point, the fields stay editable */
 function setBoxKind(k) {
   const n = {cube: [4, 4, 4], ortho: [3, 4, 4], film: [4, 4, 1],
-             column: [3, 3, 6]}[k];
+             column: [3, 3, 6], orthonew: [3, 4, 5]}[k];
   if (!n) return;
   ['nx', 'ny', 'nz'].forEach((id, i) => { if ($(id)) $(id).value = n[i]; });
   atomCount();
@@ -2328,6 +2336,8 @@ function openResFolder() {
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({path: LAST_RES_DIR || undefined})});
 }
+function downloadXyz() { location.href = '/api/xyz'; }
+
 function openResFile(name) {
   fetch('/api/open_folder', {method: 'POST',
     headers: {'Content-Type': 'application/json'},

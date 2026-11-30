@@ -369,6 +369,133 @@ def _model_r_max(calc):
     return 0.0
 
 
+def xyz_frame(symbols, positions, cell, energy=None):
+    """One extended-XYZ frame (the standard OVITO/VMD/ASE read).
+
+    Layout every XYZ program accepts: atom count, then one key
+    line with Lattice/Properties/pbc, then symbol + x y z rows.
+    """
+    lat = ' '.join('{:.6f}'.format(float(v))
+                   for v in np.asarray(cell).reshape(-1))
+    key = ('Lattice="{}" Properties=species:S:1:pos:R:3 '
+           'pbc="T T T"').format(lat)
+    if energy is not None:
+        key += ' energy={:.6f}'.format(float(energy))
+    out = [str(len(symbols)), key]
+    for sym, p in zip(symbols, positions):
+        out.append('{} {:.6f} {:.6f} {:.6f}'.format(
+            sym, float(p[0]), float(p[1]), float(p[2])))
+    return '\n'.join(out) + '\n'
+
+
+def render_snapshot(atoms, path, yaw=0.7, pitch=-0.4, dpi=150,
+                   T=None, comp=None):
+    """One PNG per temperature: cell frame + shaded atoms in the
+    same isometric view as the GUI 3D card (orthorhombic boxes
+    keep their real proportions - no cube illusion)."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+    from matplotlib.patches import Circle
+
+    cell = np.asarray(atoms.cell, dtype=float)
+    frac = np.asarray(atoms.get_positions(), dtype=float) @ \
+        np.linalg.inv(cell)
+    frac -= np.floor(frac)                      # PBC wrap like 3D view
+    pos = frac @ cell
+    syw, cyw, sp, cp = np.sin(yaw), np.cos(yaw), np.sin(pitch), \
+        np.cos(pitch)
+
+    def project(p):
+        x = p[0] * cyw + p[2] * syw
+        z = -p[0] * syw + p[2] * cyw
+        y = p[1] * cp - z * sp
+        z = p[1] * sp + z * cp
+        return x, y, z
+
+    lengths = atoms.cell.lengths()
+    diag = float(math.hypot(*lengths))   # math.hypot takes N args
+    w_in, h_in = 6.4, 4.2
+    scale = (min(w_in, h_in) * 0.60 / diag)     # inches per angstrom
+    cx, cy = w_in / 2.0, h_in / 2.0
+
+    fig = Figure(figsize=(w_in, h_in), dpi=dpi, facecolor='#070c17')
+    FigureCanvasAgg(fig)
+    ax = fig.add_subplot(111)
+    ax.set_facecolor('#070c17')
+    ax.set_xlim(0, w_in)
+    ax.set_ylim(0, h_in)
+    ax.set_aspect('equal')
+    ax.axis('off')
+
+    # cell frame: 8 corners, 12 edges (behind the atoms)
+    corners = []
+    for i in range(8):
+        f = np.array([0.5 if not (i & 1) else -0.5,
+                      0.5 if not (i & 2) else -0.5,
+                      0.5 if not (i & 4) else -0.5])
+        x, y, z = project(f @ cell)
+        corners.append((cx + x * scale, cy - y * scale, z))
+    edges = [(0, 1), (0, 2), (0, 4), (1, 3), (1, 5), (2, 3),
+             (2, 6), (3, 7), (4, 5), (4, 6), (5, 7), (6, 7)]
+    for a, b in edges:
+        ax.plot([corners[a][0], corners[b][0]],
+                [corners[a][1], corners[b][1]],
+                color='#7a96c4', lw=0.9, alpha=0.55, zorder=1)
+
+    # atoms: painter's algorithm, radial shading via layered circles
+    palette = ['#d8564f', '#ded6bc', '#5aa9e6', '#7bd389',
+               '#f2c14e', '#c77dff', '#ff8fab', '#60d394']
+    known = {'Fe': '#d8564f', 'Pt': '#ded6bc'}
+    seen, items = [], []
+    for i, (sym, p) in enumerate(zip(atoms.get_chemical_symbols(),
+                                      pos)):
+        if sym not in seen:
+            seen.append(sym)
+        col = known.get(sym) or palette[seen.index(sym) % len(palette)]
+        x, y, z = project(p - cell.sum(axis=0) / 2.0)
+        items.append((z, cx + x * scale, cy - y * scale, col))
+    items.sort(key=lambda t: t[0])
+    half = diag / 2.0
+    for z, sx, sy, col in items:
+        d = max(-1.0, min(1.0, z / half))
+        r = max(0.012, scale * 0.92 * (1.0 + 0.16 * d))
+        ax.add_patch(plt_circle(sx, sy, r, col, 0.55 + 0.45 * (d + 1) / 2))
+
+    # report labels: temperature, composition, cell size, legend
+    if T is not None:
+        _head = 'T = {:d} K'.format(int(T))
+        if comp is not None:
+            _head += '   x_Pt = {:.2f}'.format(float(comp))
+        fig.text(0.020, 0.965, _head, color='#e6edf3', fontsize=11,
+                 family='monospace', va='top')
+    fig.text(0.020, 0.030,
+             '{} at   a x b x c = {:.3f} x {:.3f} x {:.3f} A'.format(
+                 len(atoms), lengths[0], lengths[1], lengths[2]),
+             color='#8b949e', fontsize=9, family='monospace',
+             va='bottom')
+    _sx = 0.980
+    for _sym in reversed(seen):                 # legend, right-bottom
+        _col = known.get(_sym) or palette[seen.index(_sym) %
+                                              len(palette)]
+        fig.text(_sx, 0.030, _sym, color='#c9d1d9', fontsize=9,
+                 family='monospace', va='bottom', ha='right')
+        _w = 0.016 + 0.011 * len(_sym)
+        fig.add_artist(Circle((_sx - _w, 0.047), 0.008,
+                              facecolor=_col, edgecolor='black',
+                              lw=0.4, alpha=0.95,
+                              transform=fig.transFigure))
+        _sx -= _w + 0.030
+    fig.savefig(path, dpi=dpi, facecolor=fig.get_facecolor())
+
+
+def plt_circle(x, y, r, color, alpha):
+    """Circle patch without importing pyplot (Agg-only, safe in
+    any embedding state)."""
+    from matplotlib.patches import Circle
+    return Circle((x, y), r, facecolor=color, edgecolor='black',
+                  lw=0.4, alpha=max(0.15, min(1.0, alpha)), zorder=3)
+
+
 def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
               timestep_fs=1.0, seed=42, grid=4, prepare=True,
               md_log=None, nx=None, ny=None, nz=None, kind='a1',
@@ -683,6 +810,14 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
             log_fh.flush()
         except OSError:
             log_fh = None
+    # standard extended-XYZ trajectory, one file per temperature
+    xyz_fh = None
+    if md_log:
+        try:
+            xyz_fh = open(os.path.splitext(md_log)[0] + '.xyz', 'a',
+                          newline='\n')
+        except OSError:
+            xyz_fh = None
 
     # ---- phase-transition observables (v2.4.0) ----------------------
     # S(t)  : chemical sublattice order (Fe<->Pt). MC swaps are REQUIRED
@@ -708,6 +843,10 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
                                    _rng)
 
     def collect():
+        # xyz_fh is assigned below on write errors -> must be nonlocal,
+        # otherwise Python treats it as collect()'s own local and the
+        # first thermo sample dies with UnboundLocalError
+        nonlocal xyz_fh
         # get_stress(voigt=True) already returns the 6-component voigt vector
         _st_now = int(getattr(dyn_md, 'nsteps', 0))
         if _ck['every'] and _st_now and _st_now % _ck['every'] == 0:
@@ -727,6 +866,19 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
         pe = float(atoms.get_potential_energy())
         ke = float(atoms.get_kinetic_energy())
         temp = 2.0 * ke / (3.0 * len(atoms) * _K_B)
+        if xyz_fh:
+            try:
+                _fr = np.asarray(atoms.get_positions(), dtype=float) @ \
+                    np.linalg.inv(np.asarray(atoms.cell, dtype=float))
+                _fr -= np.floor(_fr)
+                xyz_fh.write(xyz_frame(atoms.get_chemical_symbols(),
+                                        _fr @ np.asarray(atoms.cell),
+                                        atoms.cell, energy=pe))
+                xyz_fh.flush()
+            except Exception as _e:              # noqa: BLE001
+                xyz_fh = None
+                print('  [xyz] write failed: {}'.format(_e),
+                      flush=True)
         if emit['on']:
             frame = lmp.md_log_line(step, step * timestep_fs / 1000.0,
                                     phase['name'], pe, ke, temp, p_bar,
@@ -856,6 +1008,20 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
     if log_fh:
         log_fh.flush()
         log_fh.close()
+    if xyz_fh:
+        xyz_fh.close()
+        xyz_fh = None
+    if md_log:
+        # one picture per temperature (customer request)
+        try:
+            render_snapshot(atoms,
+                            os.path.splitext(md_log)[0] + '.png',
+                            T=T, comp=comp)
+            print('  [png] snapshot -> {}'.format(
+                os.path.splitext(md_log)[0] + '.png'), flush=True)
+        except Exception as _e:                  # noqa: BLE001
+            print('  [png] snapshot failed: {}'.format(_e),
+                  flush=True)
 
     if not len(a_arr):
         print('[gui] point has ZERO thermo records (prod {} steps) - '
