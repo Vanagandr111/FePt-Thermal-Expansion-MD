@@ -164,7 +164,8 @@ def _l12_types(natoms_total, comp_pt):
 # errors: ValueError on unknown kind / L1_0 with x_Pt != 0.5
 def generate_structure(nx, ny, nz, comp_pt, outfile, lc_override=None,
                        kind='a1', c_over_a=None, a_ang=None, b_ang=None,
-                       c_ang=None, system='fept', chamfer=None):
+                       c_ang=None, system='fept', chamfer=None,
+                       cubocta=None):
     """Generate a supercell data file.
 
     Parameters
@@ -303,6 +304,33 @@ def generate_structure(nx, ny, nz, comp_pt, outfile, lc_override=None,
                   .format(float(chamfer), d, natoms_total,
                           4 * nx * ny * nz))
 
+    # Cuboctahedron: cut all EIGHT corners of the block. Near a vertex
+    # all three distances to the faces are small: dx+dy+dz < s removes a
+    # corner pyramid. s = 0.5*min(lx,ly,lz) lands the cut on the mid
+    # edges (regular cuboctahedron); faces and edges survive. The box
+    # itself stays rectangular - only atoms go.
+    if cubocta:
+        s = float(cubocta) * min(lx, ly, lz)
+        keep = []
+        for _i, (_aid, _x, _y, _z) in enumerate(atoms):
+            dx = min(_x, lx - _x)
+            dy = min(_y, ly - _y)
+            dz = min(_z, lz - _z)
+            if dx + dy + dz < s:
+                continue
+            keep.append(_i)
+        if keep and len(keep) < len(atoms):
+            atoms = [atoms[i] for i in keep]
+            types = [types[i] for i in keep]
+            natoms_total = len(atoms)
+            if system != 'cu':
+                n_fe = sum(1 for t in types if t == 1)
+                n_pt = sum(1 for t in types if t == 2)
+            print('  [cubocta] cut {:.3f} x min(lx,ly,lz) = {:.3f} A -> '
+                  'kept {} of {} atoms (eight corners cut)'
+                  .format(float(cubocta), s, natoms_total,
+                          4 * nx * ny * nz))
+
     with open(outfile, 'w') as f:
         label = {'l10': 'L1_0', 'l12': 'L1_2'}.get(kind, 'fcc(A1)')
         # element list goes on the SECOND line: the first line stays the
@@ -363,7 +391,8 @@ def main(argv=None):
                            a_ang=args.a_ang, b_ang=args.b_ang,
                            c_ang=args.c_ang,
                            c_over_a=args.c_over_a, system=args.system,
-                           chamfer=args.chamfer)
+                           chamfer=args.chamfer,
+                           cubocta=getattr(args, 'cubocta', 0.0))
     except ValueError as e:
         print('error: {}'.format(e), file=sys.stderr)
         return 2

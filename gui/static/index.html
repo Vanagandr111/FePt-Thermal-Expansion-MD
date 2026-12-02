@@ -692,6 +692,7 @@ canvas.pulse{width:100%;height:auto;background:#0d141b;border:1px solid #1d2b38;
                  oninput="atomsEdited()" placeholder="атомов">
         </div>
         <input type="hidden" id="chamfer" value="0">
+        <input type="hidden" id="cubocta" value="0">
         <details class="boxkind" id="boxkind">
           <summary>Тип бокса — выбрать готовый</summary>
           <div class="boxkind-grid">
@@ -709,6 +710,11 @@ canvas.pulse{width:100%;height:auto;background:#0d141b;border:1px solid #1d2b38;
               под 45° — сверху знак STOP, по бокам восемь граней.
               Атомы в углах удаляются, бокс остаётся периодическим.
               Сетка 4 x 4 x 4.">Октагональная</button>
+            <button type="button" onclick="setBoxKind('cubocta')"
+              title="Кубооктаэдр: у куба срезаны ВСЕ восемь углов —
+              14 граней (8 треугольных + 6 квадратных), правильный
+              многогранник. Атомы в углах удаляются, бокс остаётся
+              периодическим. Сетка 4 x 4 x 4.">Кубооктаэдр</button>
           </div>
           <div class="hint">Числа сетки подставятся сами; после этого их можно
             править вручную — бокс останется тем, что записан в полях.</div>
@@ -1874,6 +1880,7 @@ function collectForm() {
     ny: +$('ny').value || 4,
     nz: +$('nz').value || 4,
     chamfer: +($('chamfer') ? $('chamfer').value : 0) || 0,
+    cubocta: +($('cubocta') ? $('cubocta').value : 0) || 0,
     a_ang: +($('a_ang') ? $('a_ang').value : 0) || 0,
     b_ang: +($('b_ang') ? $('b_ang').value : 0) || 0,
     c_ang: +($('c_ang') ? $('c_ang').value : 0) || 0,
@@ -1987,11 +1994,12 @@ function seedModeChanged() {
 function setBoxKind(k) {
   const n = {cube: [4, 4, 4], ortho: [3, 4, 4], film: [4, 4, 1],
              column: [3, 3, 6], orthonew: [3, 4, 5],
-             octa: [4, 4, 4]}[k];
+             octa: [4, 4, 4], cubocta: [4, 4, 4]}[k];
   if (!n) return;
   ['nx', 'ny', 'nz'].forEach((id, i) => { if ($(id)) $(id).value = n[i]; });
   // octagon only when its own preset is on; any other preset clears it
   if ($('chamfer')) $( 'chamfer').value = (k === 'octa') ? '0.2929' : '0';
+  if ($('cubocta')) $( 'cubocta').value = (k === 'cubocta') ? '0.5' : '0';
   atomCount();
   const box = $('boxkind');
   if (box) box.open = false;

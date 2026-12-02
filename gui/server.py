@@ -321,6 +321,7 @@ FORM = {
     # nx/ny/nz are per-axis replications: equal -> cubic, different ->
     # orthorhombic box (nx*a x ny*a x nz*c).
     'cell_kind': 'a1', 'nx': 4, 'ny': 4, 'nz': 4, 'chamfer': 0.0,
+    'cubocta': 0.0,
     # explicit lattice constants in Angstrom (0 = auto/seed). The box is
     # nx*a x ny*b x nz*c, so the user can ask for exact a, b and c instead
     # of a seed multiplied by an integer number of cells.
@@ -813,7 +814,7 @@ FORM_KEYS = ('mode', 'model', 'device', 'precision', 'comp', 'grid', 'temps',
              'eq', 'prod',
              'seed', 'elem_a', 'elem_b',
              # cell shape: kind of lattice + per-axis replication
-             'cell_kind', 'nx', 'ny', 'nz', 'chamfer',
+             'cell_kind', 'nx', 'ny', 'nz', 'chamfer', 'cubocta',
              'a_ang', 'b_ang', 'c_ang', 'aniso', 'system')
 
 
@@ -1934,6 +1935,11 @@ def start_run(params):
     except (TypeError, ValueError):
         chamfer = 0.0
     chamfer = max(0.0, min(0.45, chamfer))
+    try:
+        cubocta = float(merged.get('cubocta') or 0.0)
+    except Exception:
+        cubocta = 0.0
+    cubocta = max(0.0, min(0.5, cubocta))
     if cell_kind not in ('a1', 'l10', 'l12'):
         cell_kind = 'a1'
     if cell_kind == 'l12' and min(abs(comp - 0.25),
@@ -2032,6 +2038,7 @@ def start_run(params):
                ['--grid', str(max(nx, ny, nz)),
                 '--nx', str(nx), '--ny', str(ny), '--nz', str(nz),
                 '--kind', cell_kind, '--chamfer', str(chamfer),
+                '--cubocta', str(cubocta),
                 '--system', system,
                 '--eq', str(eq), '--prod', str(prod),
                 '--seed', str(seed), '--out', outdir]
@@ -2298,7 +2305,7 @@ def progress_summary():
 
 
 # --------------------- app status (ok / warn / error / update) ----------
-APP_VERSION = '2.4.10'
+APP_VERSION = '2.4.11'
 
 # UI languages. Russian is the default AND the only one shipped today;
 # the selector reads this table, so adding a locale is one tuple.
