@@ -2,14 +2,25 @@
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![LAMMPS](https://img.shields.io/badge/LAMMPS-2Aug2023-orange)](https://www.lammps.org/)
-[![Release v1.8.0](https://img.shields.io/badge/release-v1.8.0-brightgreen)](https://github.com/Vanagandr111/FePt-Thermal-Expansion-MD/releases/tag/v1.8.0)
+[![Release v2.4.11](https://img.shields.io/badge/release-v2.4.11-brightgreen)](https://github.com/Vanagandr111/FePt-Thermal-Expansion-MD/releases/tag/v2.4.11)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
 This repository contains the complete pipeline for computing lattice parameters and
-thermal expansion coefficients (CTE) of face-centred cubic (fcc) Fe–Pt binary alloys using
-molecular dynamics (MD) simulations with LAMMPS. The project spans **30 independent MD
-simulations** across the full composition range at six temperatures, with a long
-equilibration and production protocol for converged results.
+thermal expansion coefficients (CTE) of face-centred cubic (fcc) Fe–Pt binary alloys with
+molecular dynamics (MD). Two engines share one GUI:
+
+- **MACE (main, GPU)** — `scripts/run_main_mace.py` drives NPT MD with neural
+  potentials (MACE-MP / MatPES) on CUDA (fp16/bf16/fp32), CPU as a fallback;
+  the classical **LAMMPS** pipeline (MEAM/EAM, CPU) stays available as the
+  legacy mode.
+- **v2.4.11** adds ordered phases (A1/L1₀/L1₂), non-cubic cells (orthorhombic
+  3×4×5, octagonal prism, cuboctahedron), QHA phase stability, MC/MD order
+  parameters, checkpoint resume, an honest time estimate and a game-style
+  progress bar.
+
+**Read first:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — the full
+architecture for humans and AI agents; [`agent.md`](agent.md) — the agent
+entry point (run, API, tests, traps).
 
 **Key output:** Lattice parameter $a(T)$ for $x_{\mathrm{Pt}} = 0.00$, $0.25$, $0.50$, $0.75$, $1.00$
 at $T = 300$, $500$, $700$, $900$, $1100$, $1200$ K, with effective coefficient of thermal expansion (CTE)
@@ -17,7 +28,7 @@ for each composition.
 
 ---
 
-## Web GUI (v1.8.0)
+## Web GUI (v2.4.11)
 
 One window for the whole pipeline — mode switch, dependencies, run form,
 live console, charts:
@@ -65,16 +76,33 @@ or `.venv-mace/Scripts/python.exe gui/server.py` / `python3 gui/server.py`.
 - **3D visualisation** — fcc supercell with rotation/zoom, drag atoms,
   composition colouring; **thermal motion mode** with a 100-1200 K
   slider (amplitude ~ sqrt(T)).
+- **Seven tabs**: Расчёт (run), Результаты (results), Диагностика — machine
+  profile, calibration, warnings and the run **journal with filters/search**
+  merged into it, Зависимости (deps), Методика (method), Фазы (phases: G(T),
+  S(t), q4/q6, ρ) and О программе.
+- **Box presets** — Cubic, Orthorhombic (3×4×4), Film, Column, Orthorhombic
+  (3×4×5), Octagonal prism (4 corners chamfered) and **Cuboctahedron**
+  (all eight corners cut to edge midpoints); each shape is an atom mask with
+  its own cache tag.
+- **Honest time estimate** — steps = warm-up + eq + prod, the profile
+  calibrates itself from every run's `ms/step` line; while a run is going
+  the card switches to fact only (elapsed / remaining / rate) under a
+  game-style gradient progress bar.
+- **Outputs per temperature** — `.xyz` (extended-XYZ for OVITO/VMD/ASE via
+  the ⬇XYZ button), a labelled `.png` render (T, composition, cell size,
+  Fe/Pt legend), thermo `.log` rows and `order_*.json` series.
+- **Checkpoints & queue** — auto-saved `.traj` + `.meta.json` per point with
+  `/api/checkpoints` load, plus a point queue so batches survive restarts.
 - **Agent control is visible**: the MCP server `gui/mcp_server.py`
-  (registered as `fept_gui`, 12 tools) edits the same server-side form,
+  (registered as `fept_gui`, **20 tools**) edits the same server-side form,
   and the browser pulses each touched field with an `[agent] ...` line.
-- **Single-file exe** (`dist/FePt-GUI.exe`, ~9.2 MB) is built with
+- **Single-file exe** (`dist/FePt-GUI.exe`, ~17.7 MB) is built with
   PyInstaller keeping `potentials/`, `lammps/`, `libs/` OUTSIDE the
   binary (only our own code is bundled; torch/mace are deliberately
   excluded - the GUI drives an external engine Python, so the bundle
   stays small and clean). `build_exe.bat` builds it and smoke-tests the
   result on :8321; ready-made builds ship as the release asset
-  [v1.8.0](https://github.com/Vanagandr111/FePt-Thermal-Expansion-MD/releases/tag/v1.8.0).
+  [v2.4.11](https://github.com/Vanagandr111/FePt-Thermal-Expansion-MD/releases/tag/v2.4.11).
   On hosts with Smart App Control the local build may be held by the
   OS policy — use `run_gui.bat` in that case.  On start the exe POPS a
   visible browser window (cmd `start` -> `os.startfile` ->
@@ -89,11 +117,11 @@ Long-term project: features land test-first.
 .venv-mace/bin/python -m pytest             :: Linux
 ```
 
-- `tests/` — unit suite for the GUI core (browser pop-up chain, engine
-  interpreter resolution incl. the frozen self-relaunch guard, shared
-  form state + agent logging, potential indexing).  Runs in <1 s with
-  NO torch/CUDA import; heavy integrations stay in
-  `scripts/test_nl_cache.py` (run manually).
+- `tests/` — **233 unit tests** (`pytest -m 'not slow'`) cover the shape
+  masks (octagon/cuboctahedron), the time estimator, extended-XYZ
+  snapshots, MCP registry dispatch, cell kinds, phase blocks and the GUI
+  core. Heavy integrations are marked `slow` (`pytest -m slow -s`, four
+  tests, ~45 min on CPU — that is normal; watch for `[PROG] pre-eq` lines).
 - Workflow: write the failing test in `tests/`, make it pass with the
   smallest change in `gui/server.py` / `scripts/`, keep the suite green
   (`pytest` before every commit).  `requirements-dev.txt` holds dev-only
@@ -510,61 +538,55 @@ not publication numbers).
 
 ## File Structure
 
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §3 for the annotated map.
+
 ```
 FePt-Thermal-Expansion-MD/
-|── scripts/
-│   ├── run_mode.py              ← Universal launcher (all modes)
-│   ├── lmp_helper.py            ← Core LAMMPS helper (launcher, parser, plotting, CSV)
-│   ├── seed_manager.py          ← Seed generation and persistence
-│   ├── gen_structure.py         ← Supercell generator (fcc Fe-Pt)
-│   ├── regenerate_plots.py      ← Regenerate plots from existing CSV/logs
-│   └── test_kokkos.py           ← KOKKOS backend test
-├── data/
-│   ├── *.lmp                      ← Generated supercell data files
-├── output_v4_256/                 ← ★ PRINCIPAL RESULTS (Turbo, 256‑atom, seed 26365)
-│   ├── all_results_turbo_256at_omp.csv / .xlsx
-│   ├── a_vs_T_turbo_256at_omp.png
-│   ├── a_vs_T_turbo_256at_omp_facets.png
-│   ├── a_vs_comp.png
-│   ├── cte_report.csv
-│   ├── integrity_check_v4_turbo.txt
-│   ├── seed_info.txt
-│   ├── run_protocol.txt
-│   ├── in/                          ← LAMMPS input files
-│   └── logs/                        ← Raw LAMMPS outputs (30 runs)
-├── output_v4/                     ← Legacy 128‑atom Phase 4 results
-├── output_v4_parallel/            ← Legacy 128‑atom Phase 4 Turbo results
-├── output_v4_reduced/             ← Legacy
-├── results/                       ← Legacy
-├── potentials/
-│   ├── PtFe.meam                  ← MEAM alloy potential
-│   ├── library.meam               ← MEAM library file
-│   ├── Fe_Zhou.eam.alloy          ← Fe EAM (Zhou _et al._)
-│   ├── Pt_Zhou.eam.alloy          ← Pt EAM (Zhou _et al._)
-│   ├── Pt_u3.eam                  ← Pt EAM benchmark
-│   ├── Fe_mm.eam.fs               ← Fe EAM (Mendelev, 2007)
-│   └── ...                        ← Additional EAM variants
+├── agent.md                        ← AI-agent entry point (run/API/tests/traps)
 ├── docs/
-│   ├── PHYSICAL_VALIDATION.md     ← Protocol validation details
-│   └── REPORT.md                  ← MATLAB script status
-├── bin/                            ← LAMMPS executable + DLLs + utilities
-├── run.bat                        ← ★ INTERACTIVE LAUNCHER (auto-detects Python)
+│   ├── ARCHITECTURE.md             ← ★ full architecture for humans & agents
+│   ├── PHYSICAL_VALIDATION.md      ← protocol validation details
+│   └── REPORT.md                   ← MATLAB script status (legacy)
 ├── gui/
-│   ├── server.py                  ← GUI server + engine orchestration
-│   ├── mcp_server.py              ← MCP tool layer for agents
-│   └── static/                    ← Web UI (tabs: form/run/deps/results/profile)
+│   ├── server.py                   ← HTTP server, all /api/* routes, engine argv
+│   ├── mcp_server.py               ← MCP stdio bridge, 20 gui_* tools
+│   ├── estimator.py                ← time/memory estimate (pre-eq aware)
+│   ├── sysmetrics.py               ← CPU/RAM/VRAM/GPU snapshot
+│   ├── elements.py / potfile.py    ← element registry / atomic potential writes
+│   ├── tray.py                     ← tray + frozen relaunch
+│   └── static/index.html           ← SPA: 7 tabs (run/results/diag/deps/method/phases/about)
+├── scripts/
+│   ├── run_main_mace.py            ← ★ MACE-MD engine (points, MC/MD, S/q4/q6,
+│   │                                  checkpoints, PNG/XYZ, CTE outputs)
+│   ├── lmp_helper.py               ← gen_structure + .lmp cache (octa/cubocta tags)
+│   ├── gen_structure.py            ← fcc supercell 4·n³, A1/L1₀/L1₂, corner masks
+│   ├── lmpdata.py                  ← .lmp parser (single source of format)
+│   ├── order_params.py             ← invariant S, q4/q6, ρ, MC swap sweep
+│   ├── phase_stability.py          ← QHA: G(T) of two phases, crossing → T_tr
+│   ├── aniso_barostat.py           ← anisotropic barostat corrections
+│   ├── memwatch.py                 ← RSS/VRAM monitor
+│   ├── calibrate_profile.py        ← estimator calibration (--grids 2 3 4)
+│   ├── eos_pt.py                   ← manual EOS run
+│   ├── regenerate_plots.py         ← re-plot (make_release)
+│   ├── verify_release.py           ← release artifacts check (make_release)
+│   ├── seed_manager.py             ← seed persistence
+│   ├── run_main.py                 ← classical LAMMPS engine (legacy mode)
+│   └── run_mode.py                 ← legacy LAMMPS menu launcher (run.bat)
+├── tests/                          ← pytest: 233 unit + 4 slow markers
+├── data/                           ← elements.json, *.lmp cache,
+│   │                                  qha_*.json / order_*.json (phases tab)
 ├── potentials/
-│   ├── gpu/                       ← MACE neural weights (.pt/.model, on-demand)
-│   └── cpu/                       ← EAM/MEAM files for the LAMMPS pipeline
-├── tests/                         ← pytest suite (fast, no GPU)
-├── bootstrap.bat                  ← Interactive setup (Windows)
-├── bootstrap.sh                   ← Interactive setup (Linux)
-├── build_exe.bat                  ← PyInstaller build + smoke test
-├── FePt-GUI.spec                  ← PyInstaller spec (one-file exe)
-├── requirements.txt               ← Python dependencies
-├── seed.txt                       ← Last used seed
-├── .gitattributes
-└── .gitignore
+│   ├── gpu/                        ← MACE neural weights (.pt/.model, on demand)
+│   └── cpu/                        ← EAM/MEAM files for the LAMMPS pipeline
+├── results_mace_<stamp>/           ← run outputs (CSV/PNG/XYZ/logs/json)
+├── checkpoints/                    ← auto-saved .traj + .meta.json
+├── bin/                            ← LAMMPS executable + DLLs (legacy)
+├── run_gui.bat / run_gui.sh        ← start the web GUI
+├── run.bat                         ← legacy LAMMPS interactive launcher
+├── build_exe.bat                   ← PyInstaller build + smoke test
+├── FePt-GUI.spec                   ← PyInstaller spec (one-file exe)
+├── bootstrap.bat / bootstrap.sh    ← interactive environment setup
+└── requirements*.txt               ← Python dependencies
 ```
 
 ---
