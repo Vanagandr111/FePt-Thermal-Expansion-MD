@@ -517,16 +517,10 @@ FePt-Thermal-Expansion-MD/
 │   ├── lmp_helper.py            ← Core LAMMPS helper (launcher, parser, plotting, CSV)
 │   ├── seed_manager.py          ← Seed generation and persistence
 │   ├── gen_structure.py         ← Supercell generator (fcc Fe-Pt)
-│   ├── _run_one_point.py        ← Single-point run helper
-│   ├── _test_single_run.py      ← Single-point test
 │   ├── regenerate_plots.py      ← Regenerate plots from existing CSV/logs
-│   ├── run_fe_only.py           ← Pure Fe runs
-│   ├── run_pt_eam.py            ← Pt EAM benchmark runs
-│   ├── test_kokkos.py           ← KOKKOS backend test
-│   └── in.thermal_expansion     ← Production LAMMPS input template
+│   └── test_kokkos.py           ← KOKKOS backend test
 ├── data/
 │   ├── *.lmp                      ← Generated supercell data files
-│   └── data.fept_demo.lmp         ← Demo supercell
 ├── output_v4_256/                 ← ★ PRINCIPAL RESULTS (Turbo, 256‑atom, seed 26365)
 │   ├── all_results_turbo_256at_omp.csv / .xlsx
 │   ├── a_vs_T_turbo_256at_omp.png
@@ -555,7 +549,6 @@ FePt-Thermal-Expansion-MD/
 │   └── REPORT.md                  ← MATLAB script status
 ├── bin/                            ← LAMMPS executable + DLLs + utilities
 ├── run.bat                        ← ★ INTERACTIVE LAUNCHER (auto-detects Python)
-├── _run_lmp.bat                   ← LAMMPS wrapper (used by Python scripts)
 ├── gui/
 │   ├── server.py                  ← GUI server + engine orchestration
 │   ├── mcp_server.py              ← MCP tool layer for agents
