@@ -1106,15 +1106,36 @@ def write_cte_full(parsed_all, comps, temps, out):
                 return (hi[1] - lo[1]) / (lo[1] * (hi[0] - lo[0]))
 
             def _ratio(tag):
-                cand = [parsed_all[(comp, T)].get('c_over_a')
+                # physverify: lo/hi обязаны следовать за температурой,
+                # а не за порядком перечисления temps (1800..300 не должен
+                # переворачивать подписи).
+                cand = [(T, parsed_all[(comp, T)].get('c_over_a'))
                         for T in temps if (comp, T) in parsed_all]
-                cand = [v for v in cand if v is not None and v == v]
+                cand = [(T, v) for T, v in cand if v is not None and v == v]
                 if not cand:
                     return float('nan')
-                return cand[0] if tag == 'lo' else cand[-1]
+                cand.sort(key=lambda p: p[0])
+                return cand[0][1] if tag == 'lo' else cand[-1][1]
 
             def _f(v):
                 return '{:.6e}'.format(v) if v == v else ''
+
+            def _chord(t_lo, t_hi):
+                """Хордальный КТР строго между двумя температурами.
+
+                NaN, если точки t_lo или t_hi нет: колонка не должна
+                подставлять хорду всего диапазона (physverify).
+                """
+                lo = next((v for T, v in pts if abs(T - t_lo) < 1e-6), None)
+                hi = next((v for T, v in pts if abs(T - t_hi) < 1e-6), None)
+                if lo is None or hi is None or lo <= 0:
+                    return float('nan')
+                return (hi - lo) / (lo * (t_hi - t_lo))
+
+            cte_300_1200 = _chord(300.0, 1200.0)
+            if cte_300_1200 != cte_300_1200:
+                print('  WARN: CTE_300_1200 пропущен для x_Pt={:.2f}: '
+                      'нет точки 300 K или 1200 K в данных'.format(comp))
             a_lo, a_hi = rep['a_min'], rep['a_max']
             T_lo, T_hi = rep['T_min'], rep['T_max']
             chord = ((a_hi - a_lo) / (a_lo * (T_hi - T_lo))
@@ -1137,7 +1158,7 @@ def write_cte_full(parsed_all, comps, temps, out):
                 '{:.6f}'.format(rep['delta_a_rise']),
                 '{:.6e}'.format(rep['alpha_fit']),
                 '{:.6e}'.format(chord),
-                '{:.6e}'.format(rep['alpha_2pt']),
+                _f(cte_300_1200),
                 '{:.6f}'.format(rep['r_squared']),
                 rep['n_points'],
                 _seg('300-600K'),
