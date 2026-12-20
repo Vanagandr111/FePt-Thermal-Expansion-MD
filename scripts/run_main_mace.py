@@ -66,6 +66,7 @@ from mace.calculators import MACECalculator  # noqa: E402 (needs torch env)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lmp_helper as lmp                      # noqa: E402
+from traj_writer import TrajWriter, xyz_frame  # noqa: E402 (frame format + per-step writer)
 from aniso_barostat import AnisoBerendsen, IsoBerendsen     # noqa: E402  (no torch)
 from order_params import (corner_indices_from_scaled,    # noqa: E402
                             layer_indices_from_scaled,
@@ -367,25 +368,6 @@ def _model_r_max(calc):
             except Exception:            # noqa: BLE001
                 pass
     return 0.0
-
-
-def xyz_frame(symbols, positions, cell, energy=None):
-    """One extended-XYZ frame (the standard OVITO/VMD/ASE read).
-
-    Layout every XYZ program accepts: atom count, then one key
-    line with Lattice/Properties/pbc, then symbol + x y z rows.
-    """
-    lat = ' '.join('{:.6f}'.format(float(v))
-                   for v in np.asarray(cell).reshape(-1))
-    key = ('Lattice="{}" Properties=species:S:1:pos:R:3 '
-           'pbc="T T T"').format(lat)
-    if energy is not None:
-        key += ' energy={:.6f}'.format(float(energy))
-    out = [str(len(symbols)), key]
-    for sym, p in zip(symbols, positions):
-        out.append('{} {:.6f} {:.6f} {:.6f}'.format(
-            sym, float(p[0]), float(p[1]), float(p[2])))
-    return '\n'.join(out) + '\n'
 
 
 def render_snapshot(atoms, path, yaw=0.7, pitch=-0.4, dpi=150,
@@ -697,6 +679,28 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
 
     # 3. NPT — THE fix: cell is free to expand
     dyn_md = _make_dynamics(atoms, T, timestep_fs, aniso=aniso)
+
+    # 3b. per-step trajectory for OVITO: EVERY MD step (pre-eq + eq +
+    # production), all atoms, extended XYZ. One file per point next to
+    # the thermo log: <md_log base>_traj.xyz. A fresh run truncates it,
+    # --resume appends to the frames already written. interval=1 is the
+    # point of the feature — visualization for run verification.
+    traj_fh = None
+    if md_log:
+        try:
+            _tdir = os.path.dirname(md_log)
+            if _tdir:
+                os.makedirs(_tdir, exist_ok=True)
+            traj_path = os.path.splitext(md_log)[0] + '_traj.xyz'
+            traj_fh = open(traj_path, 'a' if resume else 'w',
+                           newline='\n')
+            dyn_md.attach(TrajWriter(atoms, traj_fh), interval=1)
+            print('  [traj] per-step trajectory -> {}'.format(traj_path),
+                  flush=True)
+        except OSError as _e:
+            traj_fh = None
+            print('  [traj] open failed (run continues): {}'.format(_e),
+                  flush=True)
 
     # Volume pre-equilibration: run the barostat before the statistics
     # window. The cell relaxes on the pdamp scale (~1 ps); the default
@@ -1019,6 +1023,9 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
     if xyz_fh:
         xyz_fh.close()
         xyz_fh = None
+    if traj_fh:
+        traj_fh.close()
+        traj_fh = None
     if md_log:
         # one picture per temperature (customer request)
         try:

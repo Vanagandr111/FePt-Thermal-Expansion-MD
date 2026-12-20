@@ -526,6 +526,16 @@ def write_input(datafile, comp, T, out, pot_line, eq_steps, prod_steps,
     infile = os.path.join(out, 'in', fname)
 
     data_rel = os.path.relpath(datafile, PROJDIR)
+    # per-step trajectory for OVITO: native LAMMPS dump (box bounds +
+    # atom IDs keep frames consistent between timesteps). Relative path
+    # from PROJDIR because LAMMPS runs with cwd=PROJDIR (same rule as
+    # the data file); a different drive falls back to the absolute path.
+    _traj_abs = os.path.join(
+        out, 'traj_{:.2f}_{:d}.lammpstrj'.format(comp, int(T)))
+    try:
+        dump_file = os.path.relpath(_traj_abs, PROJDIR)
+    except ValueError:
+        dump_file = _traj_abs
     neighbor_line = 'neighbor        {} bin'.format(neighbor_radius) if neighbor_radius else 'neighbor        2.0 bin'
 
     # package omp / kokkos handled by CLI flags (run_lmp passes -sf/-pk)
@@ -581,6 +591,12 @@ def write_input(datafile, comp, T, out, pot_line, eq_steps, prod_steps,
         'velocity        all create {} {}'.format(T, seed),
         '',
         'fix             nptfix all npt temp {} {} {} iso 0.0 0.0 {}'.format(T, T, tdamp, pdamp),
+        '',
+        # every MD step -> one OVITO-readable snapshot; id keeps atoms
+        # trackable across frames, element names come from dump_modify
+        # (atom types: 1=Fe, 2=Pt — see gen_structure SYSTEM_ELEMENTS)
+        'dump            1 all custom 1 {} id type element x y z xs ys zs'.format(dump_file),
+        'dump_modify     1 element Fe Pt',
         '',
     ]
 
