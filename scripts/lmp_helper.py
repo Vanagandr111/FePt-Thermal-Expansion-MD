@@ -652,7 +652,10 @@ def write_csv(parsed_all, comps, temps, out, seed,
             header += ['eq_steps']
         if prod_steps is not None:
             header += ['prod_steps']
-        header += ['seed'] + ['a_x_Angstrom', 'a_y_Angstrom', 'a_z_Angstrom', 'c_over_a', 'barostat']
+        header += ['seed'] + ['a_x_Angstrom', 'a_y_Angstrom', 'a_z_Angstrom',
+                              'c_over_a', 'barostat'] + \
+            ['nve_drift_meV', 'seeds', 'a_se'] + \
+            ['D_Fe_cm2s', 'D_Pt_cm2s']
         w.writerow(header)
 
         for comp in comps:
@@ -681,6 +684,17 @@ def write_csv(parsed_all, comps, temps, out, seed,
                         row += ['' if _v is None or _v != _v
                                 else '{:.6f}'.format(_v)]
                     row += [p.get('barostat', 'iso')]
+                    _nv = p.get('nve_drift_meV')
+                    row += ['' if _nv is None or _nv != _nv
+                            else '{:.3f}'.format(_nv)]
+                    row += [p.get('seeds', 1)]
+                    _se = p.get('a_se')
+                    row += ['' if _se is None or _se != _se
+                            else '{:.6f}'.format(_se)]
+                    for _dk in ('D_Fe_cm2s', 'D_Pt_cm2s'):
+                        _dv = p.get(_dk)
+                        row += ['' if _dv is None or _dv != _dv
+                                else '{:.3e}'.format(_dv)]
                     w.writerow(row)
 
     print('  CSV: {}'.format(csv_path))
@@ -746,7 +760,10 @@ def _write_xlsx(parsed_all, comps, temps, out, seed,
         header += ['eq_steps']
     if prod_steps is not None:
         header += ['prod_steps']
-    header += ['seed'] + ['a_x_Angstrom', 'a_y_Angstrom', 'a_z_Angstrom', 'c_over_a', 'barostat']
+    header += ['seed'] + ['a_x_Angstrom', 'a_y_Angstrom', 'a_z_Angstrom',
+                          'c_over_a', 'barostat'] + \
+        ['nve_drift_meV', 'seeds', 'a_se'] + \
+        ['D_Fe_cm2s', 'D_Pt_cm2s']
 
     # Number formats per column index (0-based)
     num_fmts = {
@@ -796,6 +813,17 @@ def _write_xlsx(parsed_all, comps, temps, out, seed,
                     vals += [None if _v is None or _v != _v
                              else round(_v, 6)]
                 vals += [p.get('barostat', 'iso')]
+                _nv = p.get('nve_drift_meV')
+                vals += [None if _nv is None or _nv != _nv
+                         else round(_nv, 3)]
+                vals += [p.get('seeds', 1)]
+                _se = p.get('a_se')
+                vals += [None if _se is None or _se != _se
+                         else round(_se, 6)]
+                for _dk in ('D_Fe_cm2s', 'D_Pt_cm2s'):
+                    _dv = p.get(_dk)
+                    vals += [None if _dv is None or _dv != _dv
+                             else float(_dv)]
 
                 for ci, val in enumerate(vals):
                     cell = ws.cell(row=row_idx, column=ci + 1, value=val)

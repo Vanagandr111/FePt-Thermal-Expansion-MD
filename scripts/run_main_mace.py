@@ -67,6 +67,7 @@ from mace.calculators import MACECalculator  # noqa: E402 (needs torch env)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lmp_helper as lmp                      # noqa: E402
 from traj_writer import TrajWriter, xyz_frame  # noqa: E402 (frame format + per-step writer)
+import nanoparticle as npart                  # noqa: E402 (free-cluster generators)
 from aniso_barostat import AnisoBerendsen, IsoBerendsen     # noqa: E402  (no torch)
 from order_params import (corner_indices_from_scaled,    # noqa: E402
                             layer_indices_from_scaled,
@@ -420,6 +421,140 @@ def cell_cutoff_guard(L_min, r_max, allow_small=None):
               'running anyway - demo results only)', flush=True)
         return
     raise ValueError('[cell] REFUSED: ' + msg)
+
+
+def nve_drift_check(atoms, calc, timestep_fs, steps=200, sample_every=10):
+    """Max |E - E0| over a short NVE leg on a COPY, in eV/atom.
+
+    Thermostat and barostat are OFF here: energy conservation tests the
+    timestep and the potential, not the ensemble. Runs on a copy, so the
+    production trajectory and the averages stay untouched.
+    """
+    if steps <= 0:
+        return 0.0
+    from ase.md.verlet import VelocityVerlet
+    snap = atoms.copy()
+    snap.calc = calc
+    dyn = VelocityVerlet(snap, timestep_fs * units.fs)
+    n = max(1, len(snap))
+    e0 = snap.get_potential_energy() + snap.get_kinetic_energy()
+    peak, done = 0.0, 0
+    while done < steps:
+        chunk = min(max(1, sample_every), steps - done)
+        dyn.run(chunk)
+        done += chunk
+        e = snap.get_potential_energy() + snap.get_kinetic_energy()
+        peak = max(peak, abs(e - e0))
+    return peak / n
+
+
+# a(T) must not move more than this when the timestep changes (dt sweep)
+DT_CONVERGED_PCT = 0.1
+
+
+def dt_sweep_report(rows):
+    """Timestep-convergence verdict from --dt-sweep rows.
+
+    rows: [{comp, T, dt, a_mean, a_std}, ...]. Reference = smallest dt
+    (closest to the exact integrator); the verdict judges the dt nearest
+    1.0 fs against it. Returns {lines, max_dev_pct, verdict} keyed by
+    (comp, T); 'CONVERGED' when the nominal dt deviates <= 0.1 %.
+    """
+    out = {'lines': [], 'max_dev_pct': {}, 'verdict': {}}
+    by_pt = {}
+    for r in rows:
+        by_pt.setdefault((r['comp'], r['T']), []).append(r)
+    for key in sorted(by_pt):
+        rs = sorted(by_pt[key], key=lambda r: r['dt'])
+        ref = rs[0]
+        devs = []
+        for r in rs:
+            dev = (100.0 * abs(r['a_mean'] - ref['a_mean']) / ref['a_mean']
+                   if ref['a_mean'] else 0.0)
+            devs.append((r['dt'], dev))
+            out['lines'].append(
+                '  x_Pt={:.2f} T={:d} dt={:g} fs: a={:.5f} A  '
+                'dev={:.4f}%'.format(key[0], key[1], r['dt'],
+                                     r['a_mean'], dev))
+        nom = min(rs, key=lambda r: abs(r['dt'] - 1.0))
+        dev_nom = dict(devs)[nom['dt']]
+        out['max_dev_pct'][key] = dev_nom
+        ok = dev_nom <= DT_CONVERGED_PCT
+        out['verdict'][key] = 'CONVERGED' if ok else 'WARN'
+        out['lines'].append(
+            '  -> nominal dt={:g} fs vs dt={:g} fs: dev {:.4f}% {}'.format(
+                nom['dt'], ref['dt'], dev_nom,
+                'CONVERGED (<= {:.1f} %)'.format(DT_CONVERGED_PCT) if ok
+                else 'WARN: timestep NOT converged (> {:.1f} %)'
+                .format(DT_CONVERGED_PCT)))
+    return out
+
+
+def aggregate_seeds(pars):
+    """Merge per-seed run_point dicts into one results row.
+
+    a_mean = mean of the seed means, a_std = seed-to-seed spread
+    (sample std), a_se = standard error, n_points summed. A single-seed
+    input keeps the within-point a_std (thermo noise) untouched.
+    """
+    out = dict(pars[0])
+    vals = [float(p['a_mean']) for p in pars
+            if p.get('a_mean') is not None and p['a_mean'] == p['a_mean']]
+    out['n_points'] = sum(int(p.get('n_points', 0)) for p in pars)
+    out['seeds'] = len(vals)
+    if len(vals) >= 2:
+        mean = sum(vals) / len(vals)
+        var = sum((v - mean) ** 2 for v in vals) / (len(vals) - 1)
+        out['a_mean'] = mean
+        out['a_std'] = var ** 0.5
+        out['a_se'] = (var / len(vals)) ** 0.5
+    else:
+        out['a_se'] = None
+    return out
+
+
+def diffusion_coefficients(times_ps, positions, species):
+    """Einstein relation per species: D = d(MSD)/dt / 6, in A^2/ps.
+
+    times_ps: (S,) sample times rebased to the first production sample.
+    positions: (S, N, 3) unwrapped Cartesian positions (Angstrom).
+    species: length-N element labels.
+    Returns {element: D}; None with fewer than 3 samples. A negative
+    fitted slope (vibrational plateau inside the noise) is clamped to
+    0: a diffusion coefficient cannot be negative.
+    """
+    t = np.asarray(times_ps, float)
+    pos = np.asarray(positions, float)
+    labels = list(species)
+    out = {el: None for el in sorted(set(labels))}
+    if t.size < 3 or pos.shape[0] < 3:
+        return out
+    if not np.isfinite(t).all() or float(t.max() - t.min()) <= 0.0:
+        return out
+    d2 = np.sum((pos - pos[0:1]) ** 2, axis=2)      # (S, N) vs t0
+    for el in sorted(set(labels)):
+        idx = [i for i, s in enumerate(labels) if s == el]
+        if not idx:
+            continue
+        msd = d2[:, idx].mean(axis=1)
+        slope = float(np.polyfit(t, msd, 1)[0])
+        out[el] = max(0.0, slope / 6.0)
+    return out
+
+
+def arrhenius_fit(temps_K, D_cm2s):
+    """Ea (eV) and ln D0 from ln D = ln D0 - Ea / (kB * T).
+
+    D must be in cm^2/s. Returns (None, None) when fewer than 2 usable
+    points remain (D <= 0 or non-finite entries are dropped first).
+    """
+    t = np.asarray(temps_K, float)
+    d = np.asarray(D_cm2s, float)
+    mask = np.isfinite(t) & np.isfinite(d) & (t > 0) & (d > 0)
+    if int(mask.sum()) < 2:
+        return None, None
+    slope, intercept = np.polyfit(1.0 / t[mask], np.log(d[mask]), 1)
+    return -float(slope) * units.kB, float(intercept)
 
 
 def render_snapshot(atoms, path, yaw=0.7, pitch=-0.4, dpi=150,
@@ -847,6 +982,10 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
               flush=True)
 
     records = []
+    # unwrapped production positions for the Einstein MSD (Phase 3):
+    # stride caps memory at ~1000 samples even with thermo_interval=1
+    msd_samples = []
+    _msd_stride = max(1, int(prod_steps) // 1000)
     _K_B = 8.617333262145e-5  # eV/K
     phase = {'name': 'eq'}
     emit = {'on': False}  # frames flow only after the collector attaches
@@ -919,6 +1058,11 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
         records.append((a_lat, p_bar, vol,
                         float(_L[0]) / nx, float(_L[1]) / ny,
                         float(_L[2]) / nz))
+        # production-only MSD samples (swap-MC excluded: swaps carry the
+        # chemical diffusion themselves and would poison positional MSD)
+        if (phase['name'] == 'prod' and not _ph['mc_every']
+                and _st_now % _msd_stride == 0):
+            msd_samples.append((_st_now, atoms.get_positions().copy()))
         # one LAMMPS-style frame: console (live GUI stream) + md_*.log
         step = int(getattr(dyn_md, 'nsteps', 0))
         print('  [PROG] {} {}/{}'.format(
@@ -1046,6 +1190,51 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
           .format(comp, T, float(a_arr.mean()), len(a_arr), wall, ms_step, _ca))
     mem_report('T{}'.format(T))
 
+    # NVE sanity (no thermostat, no barostat): energy must be conserved
+    # on the final configuration. A large drift means the timestep is too
+    # big or the forces are noisy -> a(T) would be biased.
+    nve_drift = float('nan')
+    try:
+        _nve_steps = int(os.environ.get('FEPT_NVE_STEPS', '200'))
+    except ValueError:
+        _nve_steps = 200
+    if _nve_steps > 0:
+        try:
+            nve_drift = nve_drift_check(atoms, calc, timestep_fs,
+                                        steps=_nve_steps)
+            _mv = 1000.0 * nve_drift
+            print('  [nve] {} steps: max|dE| = {:.3f} meV/atom{}'.format(
+                _nve_steps, _mv,
+                '  WARN > 10: dt too big or forces noisy'
+                if _mv > 10.0 else ' (ok)'), flush=True)
+        except Exception as _e:              # noqa: BLE001
+            print('  [nve] check failed (run continues): {}'.format(_e),
+                  flush=True)
+            nve_drift = float('nan')
+
+    # diffusion (Einstein MSD) from unwrapped production positions
+    _D = {}
+    try:
+        if _ph['mc_every']:
+            print('  [msd] skipped: swap-MC is on (chemical diffusion '
+                  'is carried by the swaps, not by positions)',
+                  flush=True)
+        elif len(msd_samples) >= 3:
+            _st = np.array([s for s, _ in msd_samples], float)
+            _ps = np.stack([p for _, p in msd_samples])
+            _tt = (_st - _st[0]) * timestep_fs / 1000.0   # fs -> ps
+            _D = diffusion_coefficients(_tt, _ps,
+                                        atoms.get_chemical_symbols())
+    except Exception as _e:                  # noqa: BLE001
+        print('  [msd] failed: {}'.format(_e), flush=True)
+        _D = {}
+    _d_fe, _d_pt = _D.get('Fe'), _D.get('Pt')
+    if _d_fe is not None or _d_pt is not None:
+        print('  [msd] D(Fe)={} D(Pt)={} cm^2/s ({} samples)'.format(
+            '{:.3e}'.format(_d_fe * 1e-4) if _d_fe is not None else 'n/a',
+            '{:.3e}'.format(_d_pt * 1e-4) if _d_pt is not None else 'n/a',
+            len(msd_samples)), flush=True)
+
     # # === FINAL === end-of-run summary: console tail AND md_*.log
     # (same stats block the client reads in their reference logs)
     all_press = [r[1] for r in records]
@@ -1108,7 +1297,12 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
         'a_z': float(az_arr.mean()) if len(az_arr) else float('nan'),
         'c_over_a': (float(az_arr.mean()) / float(ax_arr.mean()))
         if (len(az_arr) and len(ax_arr) and ax_arr.mean()) else float('nan'),
-        'barostat': 'aniso' if aniso else 'iso',
+        'barostat': _LAST_BAROSTAT,
+        'nve_drift_meV': (round(1000.0 * nve_drift, 3)
+                          if nve_drift == nve_drift else None),
+        'seeds': 1, 'a_se': None,
+        'D_Fe_cm2s': (_d_fe * 1e-4) if _d_fe is not None else None,
+        'D_Pt_cm2s': (_d_pt * 1e-4) if _d_pt is not None else None,
         'order': _ph['rows'],
         'mc_accept': (float(np.nanmean([r['mc_acc'] for r in _ph['rows']
             if r['mc_acc'] is not None]))
@@ -1118,6 +1312,135 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
         'a_start': a_start,
         'log': datafile,
     }
+
+
+def run_nanoparticle(calc, comp, T, eq_steps, prod_steps, thermo_interval,
+                     timestep_fs=1.0, seed=42, shape='cubocta',
+                     shells=3, traj_path=None, a_lattice=3.92):
+    """Free nanoparticle: static relax -> Langevin NVT -> observables.
+
+    pbc is OFF (vacuum box): no barostat and no cell statistics, so
+    a_mean is None and the periodic CSV rows stay empty. Outputs:
+    E_pot per atom, Lindemann delta (melting marker: delta ~ 0.05-0.1),
+    MSD diffusion per species with the COM drift removed - a free
+    cluster translates, and rigid translation must not count as D.
+    """
+    import time as _time
+    t0 = _time.time()
+    _k_b = 8.617333262145e-5                   # eV/K
+    if shape == 'tocta':
+        atoms = npart.truncated_octahedron(shells, a=a_lattice,
+                                           x_pt=comp, seed=seed)
+    else:
+        atoms = npart.cuboctahedron(shells, a=a_lattice,
+                                    x_pt=comp, seed=seed)
+    atoms.calc = calc
+    n_at = len(atoms)
+    print('  [np] {} shells={} N={} x_Pt={:.2f} T={}K pbc=off'.format(
+        shape, shells, n_at, comp, T), flush=True)
+    # static relax: positions only - a free cluster has no cell
+    try:
+        BFGS(atoms, logfile=None).run(fmax=0.05, steps=200)
+    except Exception as _e:                      # noqa: BLE001
+        print('  [np] relax skipped: {}'.format(_e), flush=True)
+        # A failed first call leaves the ASE calculator half-initialized
+        # (self.atoms cached, no neighbor list): drop the cache so the
+        # next call re-runs initialize instead of dying on self.nl.
+        try:
+            calc.atoms = None
+        except Exception:                        # noqa: BLE001
+            pass
+    pi, pj = npart.neighbor_pairs(atoms.get_positions())
+    traj_fh = None
+    if traj_path:
+        try:
+            traj_fh = open(traj_path, 'w')
+        except OSError as _e:
+            print('  [traj] open failed: {}'.format(_e), flush=True)
+    dyn = Langevin(atoms, timestep_fs * units.fs, temperature_K=T,
+                   friction=0.01 / units.fs)
+    samples = []                                # (E_pot, pos, T_inst)
+
+    def _obs():
+        ke = atoms.get_kinetic_energy()
+        t_inst = 2.0 * ke / (3.0 * n_at * _k_b)
+        samples.append((atoms.get_potential_energy(),
+                        atoms.get_positions().copy(), float(t_inst)))
+        if traj_fh:
+            try:
+                traj_fh.write(xyz_frame(atoms.get_chemical_symbols(),
+                                        atoms.get_positions(),
+                                        atoms.cell))
+                traj_fh.flush()
+            except Exception:                    # noqa: BLE001
+                pass
+
+    dyn.attach(_obs, interval=max(1, int(thermo_interval)))
+    # eq: temperature gate only (no cell -> no pressure gate)
+    _eq_target = max(1, int(eq_steps))
+    _cap = 4 * _eq_target
+    _done = 0
+    while _done < _cap:
+        _chunk = min(500, _eq_target - _done) if _done < _eq_target else 500
+        _chunk = min(_chunk, _cap - _done)        # never overshoot the cap
+        dyn.run(_chunk)
+        _done += _chunk
+        if _done >= _eq_target:
+            if not samples:
+                break
+            _tm = float(np.mean([s[2] for s in samples]))
+            if abs(_tm - T) <= 20.0:
+                break
+            print('  [np-eq] extend to {} steps: <T>={:.1f} K '
+                  '(target {} K)'.format(_done, _tm, T), flush=True)
+    n_eq_samples = len(samples)
+    dyn.run(max(0, int(prod_steps)))
+    if traj_fh:
+        traj_fh.close()
+    prod = samples[n_eq_samples:]
+    wall = _time.time() - t0
+    out = {'a_mean': None, 'a_std': None, 'drift': None,
+           'n_points': len(prod), 'mean_press': None, 'std_press': None,
+           'runtime': wall, 'barostat': 'langevin-nvt',
+           'nve_drift_meV': None, 'seeds': 1, 'a_se': None,
+           'D_Fe_cm2s': None, 'D_Pt_cm2s': None,
+           'shape': str(shape), 'shells': int(shells), 'n_atoms': n_at,
+           'E_pot_eV_atom': None, 'E_std_eV_atom': None,
+           'T_mean_K': None, 'lindemann': None,
+           'order': [], 'mc_accept': None,
+           'a_x': None, 'a_y': None, 'a_z': None, 'c_over_a': None}
+    if prod:
+        ep = np.array([s[0] for s in prod]) / float(n_at)
+        out['E_pot_eV_atom'] = float(ep.mean())
+        out['E_std_eV_atom'] = float(ep.std())
+        out['T_mean_K'] = float(np.mean([s[2] for s in prod]))
+        if len(pi):
+            dser = np.stack([np.linalg.norm(s[1][pi] - s[1][pj], axis=1)
+                             for s in prod])
+            out['lindemann'] = npart.lindemann_index(dser)
+        # MSD on COM-relative positions: no rigid translation in D
+        pos = np.stack([s[1] for s in prod])
+        pos = pos - pos.mean(axis=1, keepdims=True)
+        _tt = (np.arange(len(prod), dtype=float)
+               * max(1, int(thermo_interval)) * timestep_fs / 1000.0)
+        _D = diffusion_coefficients(_tt, pos, atoms.get_chemical_symbols())
+        _fe, _pt = _D.get('Fe'), _D.get('Pt')
+        out['D_Fe_cm2s'] = _fe * 1e-4 if _fe is not None else None
+        out['D_Pt_cm2s'] = _pt * 1e-4 if _pt is not None else None
+        print('  [np] E_pot={:.4f} eV/atom  lindemann={}  '
+              'D(Fe)={} D(Pt)={} cm^2/s ({} samples)'.format(
+                  out['E_pot_eV_atom'],
+                  '{:.4f}'.format(out['lindemann'])
+                  if out['lindemann'] is not None else 'n/a',
+                  '{:.3e}'.format(out['D_Fe_cm2s'])
+                  if out['D_Fe_cm2s'] is not None else 'n/a',
+                  '{:.3e}'.format(out['D_Pt_cm2s'])
+                  if out['D_Pt_cm2s'] is not None else 'n/a',
+                  len(prod)), flush=True)
+    else:
+        print('  [np] WARNING: zero production samples - raise --prod '
+              'or lower --interval', flush=True)
+    return out
 
 
 def write_cte_full(parsed_all, comps, temps, out):
@@ -1559,7 +1882,27 @@ def main():
                          '>1 point; each worker owns a compiled calculator)')
     ap.add_argument('--seed', type=int, default=42,
                     help='RNG seed for the NPT initialization '
-                         '(default 42)')
+                    '(default 42)')
+    ap.add_argument('--dt-sweep', default=None,
+                    help='comma list of timesteps in fs (e.g. 0.5,1,2): '
+                         'run every point at every dt, report a(T) '
+                         'convergence vs the smallest dt, write '
+                         'dt_sweep.csv; forces --workers 1')
+    ap.add_argument('--seeds', type=int, default=1,
+                    help='independent RNG seeds per point (sequential): '
+                         'mean +/- SE in all_results.csv, per-seed rows '
+                         'in seed_sweep.csv; forces --workers 1')
+    ap.add_argument('--nanoparticle', action='store_true',
+                    help='free nanoparticle mode: pbc off, Langevin NVT, '
+                         'writes np_results.csv (E_pot, Lindemann, D); '
+                         'a(T) statistics are skipped')
+    ap.add_argument('--np-shape', choices=('cubocta', 'tocta'),
+                    default='cubocta',
+                    help='nanoparticle shape: cuboctahedron or truncated '
+                         'octahedron (default cubocta)')
+    ap.add_argument('--np-shells', type=int, default=3,
+                    help='nanoparticle shells: 1 -> 13 atoms, '
+                         '2 -> 55-ish, 3 -> bigger (default 3)')
     args = ap.parse_args()
 
     if args.quick:
@@ -1668,6 +2011,28 @@ def main():
                   4 * nx * ny * nz, nx, ny, nz, cell_kind))
 
     seed = args.seed
+    dt_sweep = []
+    if getattr(args, 'dt_sweep', None):
+        dt_sweep = [float(x) for x in
+                    str(args.dt_sweep).replace(' ', '').split(',') if x]
+    n_seeds = max(1, int(getattr(args, 'seeds', 1) or 1))
+    _seeds = [seed + i for i in range(n_seeds)]
+    sweep_rows, seed_rows = [], []
+    if dt_sweep:
+        print('[gui] dt-sweep: {} fs (reference = smallest)'.format(
+            dt_sweep), flush=True)
+    if n_seeds > 1:
+        print('[gui] seeds: {}'.format(', '.join(str(s) for s in _seeds)),
+              flush=True)
+    if (dt_sweep or n_seeds > 1) and getattr(args, 'resume', None):
+        print('[gui] --resume cannot combine with --dt-sweep/--seeds',
+              flush=True)
+        return 1
+    if args.nanoparticle and (dt_sweep or n_seeds > 1
+                              or getattr(args, 'resume', None)):
+        print('[gui] --nanoparticle cannot combine with '
+              '--dt-sweep/--seeds/--resume', flush=True)
+        return 1
     parsed_all = {}
     tasks = [(comp, T) for comp in comps for T in temps]
     workers = args.workers
@@ -1678,6 +2043,9 @@ def main():
                         and nx * ny * nz <= 8
                         and len(tasks) > 1) else 1
     workers = max(1, min(workers, len(tasks)))
+    if dt_sweep or n_seeds > 1 or args.nanoparticle:
+        workers = 1
+        print('[gui] sweep/np mode: workers=1 (sequential)', flush=True)
     print('Workers: {}'.format(workers))
 
     if workers == 1:
@@ -1695,32 +2063,82 @@ def main():
             torch.cuda.reset_peak_memory_stats()
         for comp, T in tasks:
             print('comp x_Pt={:.2f}'.format(comp))
-            md_log = os.path.join(
-                _OUT, 'md_comp_{:.2f}_T{:d}.log'.format(comp, T))
-            while True:
-                try:
-                    parsed = run_point(
-                        calc, comp, T, eq_steps, prod_steps, args.interval,
-                        seed=seed, grid=grid, md_log=md_log,
-                        nx=nx, ny=ny, nz=nz, kind=cell_kind,
-                        chamfer=getattr(args, 'chamfer', 0.0) or 0.0,
-                        cubocta=getattr(args, 'cubocta', 0.0) or 0.0,
-                        pre_eq_steps=pre_eq,
-                        a_ang=a_ang, b_ang=b_ang, c_ang=c_ang, aniso=aniso,
-                        system=system, resume=getattr(args, 'resume', None),
-                        ckpt_dir=getattr(args, 'ckpt_dir', None),
-                        mc_interval=getattr(args, 'mc_every', 0) or 0,
-                        mc_attempts=getattr(args, 'mc_attempts', 10),
-                        ckpt_every=getattr(args, 'ckpt_every', 200),
-                        model_path=model)
-                    break
-                except Exception as e:           # noqa: BLE001
-                    if not rescue_or_raise(e, compile_mode):
-                        raise
-                    compile_mode = None
-                    calc = FastMACECalculator(
-                        model_paths=model, device=device,
-                        compile_mode=None, precision=precision)
+            _dt_parsed = {}
+            for _dt in (dt_sweep or [None]):
+                _seed_pars = []
+                for _sd in _seeds:
+                    _suf = ('' if _dt is None
+                            else '_dt{:g}'.format(_dt)) + \
+                        ('' if n_seeds == 1
+                         else '_seed{:d}'.format(_sd))
+                    md_log = os.path.join(
+                        _OUT, 'md_comp_{:.2f}_T{:d}{}.log'.format(
+                            comp, T, _suf))
+                    while True:
+                        try:
+                            if args.nanoparticle:
+                                parsed = run_nanoparticle(
+                                    calc, comp, T, eq_steps, prod_steps,
+                                    args.interval, timestep_fs=1.0,
+                                    seed=_sd, shape=args.np_shape,
+                                    shells=args.np_shells,
+                                    traj_path=os.path.join(
+                                        _OUT,
+                                        'np_{}_s{}_x{:.2f}_T{:d}'
+                                        '_traj.xyz'.format(
+                                            args.np_shape, args.np_shells,
+                                            comp, T)))
+                            else:
+                                parsed = run_point(
+                                    calc, comp, T, eq_steps, prod_steps,
+                                    args.interval,
+                                    timestep_fs=(1.0 if _dt is None
+                                                 else _dt),
+                                    seed=_sd, grid=grid, md_log=md_log,
+                                    nx=nx, ny=ny, nz=nz, kind=cell_kind,
+                                    chamfer=getattr(args, 'chamfer',
+                                                   0.0) or 0.0,
+                                    cubocta=getattr(args, 'cubocta',
+                                                   0.0) or 0.0,
+                                    pre_eq_steps=pre_eq,
+                                    a_ang=a_ang, b_ang=b_ang, c_ang=c_ang,
+                                    aniso=aniso, system=system,
+                                    resume=getattr(args, 'resume', None),
+                                    ckpt_dir=getattr(args, 'ckpt_dir', None),
+                                    mc_interval=getattr(args, 'mc_every',
+                                                       0) or 0,
+                                    mc_attempts=getattr(args, 'mc_attempts',
+                                                       10),
+                                    ckpt_every=getattr(args, 'ckpt_every',
+                                                      200),
+                                    model_path=model)
+                            break
+                        except Exception as e:       # noqa: BLE001
+                            if not rescue_or_raise(e, compile_mode):
+                                raise
+                            compile_mode = None
+                            calc = FastMACECalculator(
+                                model_paths=model, device=device,
+                                compile_mode=None, precision=precision)
+                    _seed_pars.append(parsed)
+                    _row = {'comp': comp, 'T': T,
+                            'dt': (1.0 if _dt is None else _dt),
+                            'seed': _sd,
+                            'a_mean': parsed.get('a_mean'),
+                            'a_std': parsed.get('a_std')}
+                    if _dt is not None:
+                        sweep_rows.append(_row)
+                    if n_seeds > 1:
+                        seed_rows.append(_row)
+                if n_seeds > 1:
+                    parsed = aggregate_seeds(_seed_pars)
+                if _dt is not None:
+                    _dt_parsed[_dt] = parsed
+            if dt_sweep:
+                _nom = min(_dt_parsed, key=lambda d: abs(d - 1.0))
+                parsed = _dt_parsed[_nom]
+                print('[dt-sweep] x_Pt={:.2f} T={:d}: all_results uses '
+                      'dt={:g} fs'.format(comp, T, _nom), flush=True)
             parsed_all[(comp, T)] = parsed
     else:
         # spawn: each worker owns its compiled calculator on the GPU;
@@ -1776,10 +2194,94 @@ def main():
             if p.exitcode != 0:
                 print('WARNING: worker exited with code {}'.format(p.exitcode))
 
+    # ---- dt-sweep / multi-seed reports ----------------------------
+    if dt_sweep and sweep_rows:
+        import csv as _csv
+        rep = dt_sweep_report(sweep_rows)
+        for ln in rep['lines']:
+            print(ln, flush=True)
+        for key in sorted(rep['verdict']):
+            print('[dt-sweep] x_Pt={:.2f} T={:d}: {} (nominal dev '
+                  '{:.4f}%)'.format(key[0], key[1], rep['verdict'][key],
+                                    rep['max_dev_pct'][key]), flush=True)
+        with open(os.path.join(_OUT, 'dt_sweep.csv'), 'w',
+                  newline='') as _fh:
+            _w = _csv.writer(_fh, delimiter=';')
+            _w.writerow(['x_Pt', 'T_K', 'dt_fs', 'seed',
+                         'a_mean_Angstrom', 'a_std_Angstrom'])
+            for _r in sweep_rows:
+                _w.writerow(['{:.2f}'.format(_r['comp']), _r['T'],
+                             _r['dt'], _r['seed'],
+                             '{:.6f}'.format(_r['a_mean'] or 0),
+                             '{:.6f}'.format(_r['a_std'] or 0)])
+        print('  CSV: dt_sweep.csv', flush=True)
+    if n_seeds > 1 and seed_rows:
+        import csv as _csv
+        with open(os.path.join(_OUT, 'seed_sweep.csv'), 'w',
+                  newline='') as _fh:
+            _w = _csv.writer(_fh, delimiter=';')
+            _w.writerow(['x_Pt', 'T_K', 'seed', 'a_mean_Angstrom',
+                         'a_std_Angstrom'])
+            for _r in seed_rows:
+                _w.writerow(['{:.2f}'.format(_r['comp']), _r['T'],
+                             _r['seed'],
+                             '{:.6f}'.format(_r['a_mean'] or 0),
+                             '{:.6f}'.format(_r['a_std'] or 0)])
+        print('  CSV: seed_sweep.csv', flush=True)
+
+    # ---- Arrhenius report: ln D vs 1/T per element (>= 2 temps) ----
+    import numpy as _np
+    for _comp in comps:
+        for _el, _key in (('Fe', 'D_Fe_cm2s'), ('Pt', 'D_Pt_cm2s')):
+            _ts, _ds = [], []
+            for _T in temps:
+                _p = parsed_all.get((_comp, _T), {})
+                _v = _p.get(_key) if isinstance(_p, dict) else None
+                if isinstance(_v, (int, float)) and _v == _v and _v > 0:
+                    _ts.append(float(_T))
+                    _ds.append(float(_v))
+            if len(_ts) >= 2:
+                _Ea, _lnD0 = arrhenius_fit(_np.array(_ts), _np.array(_ds))
+                if _Ea is not None:
+                    print('[arrhenius] x_Pt={:.2f} {}: Ea={:.4f} eV, '
+                          'lnD0={:.3f} (D in cm^2/s, {} points)'.format(
+                              _comp, _el, _Ea, _lnD0, len(_ts)),
+                          flush=True)
+
     lmp.write_csv(parsed_all, comps, temps, _OUT, seed,
                   mode_label='mace', eq_steps=eq_steps,
                   prod_steps=prod_steps)
-    write_cte_full(parsed_all, comps, temps, _OUT)
+    if args.nanoparticle:
+        # NP mode: E_pot / Lindemann / D per point; no cell -> no CTE
+        import csv as _csv
+
+        def _f(v, spec='{:.6f}'):
+            return '' if v is None or v != v else spec.format(v)
+
+        with open(os.path.join(_OUT, 'np_results.csv'), 'w',
+                  newline='') as _fh:
+            _w = _csv.writer(_fh, delimiter=';')
+            _w.writerow(['shape', 'shells', 'x_Pt', 'T_K', 'N',
+                         'E_pot_eV_atom', 'E_std_eV_atom', 'T_mean_K',
+                         'lindemann', 'D_Fe_cm2s', 'D_Pt_cm2s',
+                         'n_points', 'runtime_s'])
+            for (_c, _t), _pr in sorted(parsed_all.items()):
+                if not isinstance(_pr, dict):
+                    continue
+                _w.writerow([
+                    _pr.get('shape', ''), _pr.get('shells', ''),
+                    '{:.2f}'.format(_c), _t, _pr.get('n_atoms', ''),
+                    _f(_pr.get('E_pot_eV_atom')),
+                    _f(_pr.get('E_std_eV_atom')),
+                    _f(_pr.get('T_mean_K'), '{:.1f}'),
+                    _f(_pr.get('lindemann'), '{:.4f}'),
+                    _f(_pr.get('D_Fe_cm2s'), '{:.3e}'),
+                    _f(_pr.get('D_Pt_cm2s'), '{:.3e}'),
+                    _pr.get('n_points', 0),
+                    _f(_pr.get('runtime'), '{:.1f}')])
+        print('  CSV: np_results.csv', flush=True)
+    else:
+        write_cte_full(parsed_all, comps, temps, _OUT)
     # Phase observables (S, q4, q6, rho, MC acceptance) - one file per
     # temperature so the GUI "Phases" tab can plot them without CSV hacks.
     for (_c_, _t_), _pr in parsed_all.items():
