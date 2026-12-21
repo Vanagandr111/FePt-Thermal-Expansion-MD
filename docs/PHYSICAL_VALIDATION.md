@@ -122,4 +122,32 @@ When launched through `cmd.exe`, Cyrillic characters in the `-log` argument brok
 
 ---
 
-*Last updated: May 2026*
+## 6. Known Limitations (physics honesty)
+
+### [A] Magnetism is not in the potentials
+All potentials used here (MEAM, EAM, MACE-MP-0) are non-magnetic: they carry no spin
+degrees of freedom. Near and above the Curie temperature this is largely harmless,
+but below it the missing magneto-volume contribution can bias the thermal expansion.
+Treat low-temperature CTE values as potential-limited, not experiment-limited.
+
+### [B] Numerical precision
+Final long production runs should use `--precision fp32` for speed, but one
+control point per composition must be re-run at `fp64` first; if `a` differs by
+more than the standard error, the whole grid stays at `fp64`.
+
+### [C] Sampling strength of the current defaults
+Default runs use a single seed and one timestep. Publication-grade numbers should
+come from the new sanity machinery: `--seeds N` (report mean ± standard error),
+`--dt-sweep 0.5,1,2` (must print `CONVERGED`), and the per-point NVE drift check
+(must print `(ok)`, i.e. < 10 meV/atom).
+
+### [D] What has been verified vs. not
+- Verified in this repository: guard rails, sanity checks, MSD/Arrhenius plumbing
+  and the nanoparticle path all run end-to-end (unit tests + EMT smoke runs).
+- Not yet re-verified after this upgrade: full MACE production grids — the MACE
+  weights are not present in this checkout, so every MACE number in this document
+  predates Phases 1–5 and should be reproduced before publication.
+
+---
+
+*Last updated: 21 Dec 2026 (physics hardening Phases 1–5)*
