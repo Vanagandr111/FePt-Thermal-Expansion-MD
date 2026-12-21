@@ -127,6 +127,12 @@ except ImportError:
         _NPT_MODE = 'langevin+mtk'
     except ImportError:
         MTKBarostat = None
+# anisotropic 9-DoF MTK (same module, ASE >= 3.29); None on older ASE,
+# where the aniso branch falls back to weak-coupling AnisoBerendsen.
+try:
+    from ase.md.nose_hoover_chain import MTKNPT
+except ImportError:
+    MTKNPT = None
 
 # The anisotropic branch always needs a plain NVT propagator (the barostat
 # rescales the cell itself), so import it unconditionally.
@@ -275,8 +281,14 @@ def pressure_bar(atoms):
     return -float(np.mean(s[:3])) / units.GPa * 1.0e4
 
 
+# Which barostat the current run actually uses - recorded verbatim into
+# the md_*.log header so every result file names its own ensemble.
+_LAST_BAROSTAT = 'unset'
+
+
 def _make_dynamics(atoms, T, timestep_fs, aniso=False):
     """Build NPT integrator for the installed ASE version."""
+    global _LAST_BAROSTAT
     # Absolute-zero test points (T=0 in the form): thermostats are not
     # defined at exactly zero target temperature, so simulate at a 1 K
     # floor - the extrapolated 0 K lattice constant is unaffected.
@@ -285,28 +297,44 @@ def _make_dynamics(atoms, T, timestep_fs, aniso=False):
         print('[gui] T={} K -> thermostat floor 1.0 K (0 K limit test)'.format(T))
         T_sim = 1.0
     if aniso:
-        # NVT thermostat + per-axis barostat: the old ASE API is enough here
-        # and every installed version has it.
+        if MTKNPT is not None and os.environ.get('FEPT_NPT') != 'berendsen':
+            # Real anisotropic NPT: 9 DoF (a, b, c AND shear fluctuate).
+            # Required for c/a and alpha_x/y/z of L1_0 - AnisoBerendsen
+            # only rescales the axes and does NOT sample the NPT ensemble.
+            dyn = MTKNPT(atoms, timestep_fs * units.fs,
+                         temperature_K=T_sim, pressure_au=0.0,
+                         tdamp=100.0 * units.fs, pdamp=1000.0 * units.fs)
+            _LAST_BAROSTAT = 'mtk-9dof'
+            print('[gui] barostat: MTK 9 DoF (real anisotropic NPT, '
+                  'tdamp=0.1 ps, pdamp=1 ps) -> c/a and alpha_x/y/z are '
+                  'ensemble-correct', flush=True)
+            return dyn
+        # fallback: old ASE without MTKNPT, or FEPT_NPT=berendsen opt-out
         dyn = Langevin(atoms, timestep_fs * units.fs,
                        temperature_K=T_sim, friction=0.01 / units.fs)
         baro = AnisoBerendsen(atoms, timestep_fs * units.fs,
                               pressure_au=0.0, taut_ps=2.0,
                               bulk_modulus_gpa=150.0)
         dyn.attach(baro, interval=1)
-        print('[gui] barostat: ANISOTROPIC (per-axis stress, B=150 GPa, '
-              'tau=2 ps) -> c/a and alpha_x/y/z are meaningful', flush=True)
+        _LAST_BAROSTAT = 'aniso-berendsen'
+        print('[gui] barostat: ANISOTROPIC Berendsen (tau=2 ps, B=150 GPa) '
+              '- weak coupling, NOT a correct NPT ensemble; dev/pre-eq only',
+              flush=True)
         return dyn
     if _NPT_MODE == 'nhc' and os.environ.get('FEPT_NPT') != 'berendsen':
-        # ASE >= 3.29: all-in-one isothermal-isobaric integrator.
-        # Kept as an option (FEPT_NPT=mtk) - it needs a long eq window to
-        # settle a small cell, which the default path cannot afford.
+        # Default: real NPT - all-in-one MTK thermostat+barostat. The
+        # settle gate after eq absorbs the barostat ringing and the
+        # pre_eq budget is sized for it (see pre_eq_budget).
+        _LAST_BAROSTAT = 'mtk-isotropic'
         return IsotropicMTKNPT(
             atoms, timestep_fs * units.fs,
             temperature_K=T_sim, pressure_au=0.0,
             tdamp=100.0 * units.fs, pdamp=1000.0 * units.fs)
     if _NPT_MODE == 'nhc':
-        # Default: Langevin thermostat + isotropic Berendsen barostat.
-        # Monotone convergence to P=0 in a few tau; no barostat ringing.
+        # FEPT_NPT=berendsen opt-out (dev/pre-eq style): monotone volume
+        # relaxation to 0 bar, no ringing - but NOT a correct NPT
+        # ensemble; never use it for production statistics.
+        _LAST_BAROSTAT = 'iso-berendsen'
         dyn = Langevin(atoms, timestep_fs * units.fs,
                        temperature_K=T_sim, friction=0.01 / units.fs)
         baro = IsoBerendsen(atoms, timestep_fs * units.fs,
@@ -368,6 +396,30 @@ def _model_r_max(calc):
             except Exception:            # noqa: BLE001
                 pass
     return 0.0
+
+
+def cell_cutoff_guard(L_min, r_max, allow_small=None):
+    """Refuse to run when the box is shorter than 2*r_max.
+
+    A cutoff larger than half the box puts every atom in touch with its
+    own periodic images: the lattice constant is then biased by the CELL
+    SIZE instead of by the physics (the "small cell swells" effect).
+    Hard stop by default; FEPT_ALLOW_SMALL_BOX=1 downgrades it to a
+    warning for demo runs.
+    """
+    if not r_max or L_min >= 2.0 * float(r_max):
+        return
+    if allow_small is None:
+        allow_small = os.environ.get('FEPT_ALLOW_SMALL_BOX') == '1'
+    msg = ('box {:.2f} A < 2*r_max {:.2f} A: atoms see their own periodic '
+           'images, a(T) is biased by the cell size. Increase nx/ny/nz so '
+           'the box exceeds {:.1f} A (grid=4 -> 15.68 A for r_max=5.0).'
+           .format(L_min, 2.0 * float(r_max), 2.0 * float(r_max)))
+    if allow_small:
+        print('  [cell] WARNING: ' + msg + ' (FEPT_ALLOW_SMALL_BOX=1: '
+              'running anyway - demo results only)', flush=True)
+        return
+    raise ValueError('[cell] REFUSED: ' + msg)
 
 
 def render_snapshot(atoms, path, yaw=0.7, pitch=-0.4, dpi=150,
@@ -528,13 +580,8 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
     # cell shrinks" effect. Say it out loud instead of hiding it.
     r_max = _model_r_max(calc)
     L_min = float(min(atoms.cell.lengths()))
-    if r_max and L_min < 2.0 * r_max:
-        print('  [cell] WARNING: box {:.2f} A < 2*r_max {:.2f} A -> atoms '
-              'see their own periodic images; the lattice constant is biased '
-              'by the cell size. Increase nx/ny/nz so the box exceeds '
-              '{:.1f} A.'.format(L_min, 2.0 * r_max, 2.0 * r_max),
-              flush=True)
-    elif r_max:
+    cell_cutoff_guard(L_min, r_max)   # hard stop (see cell_cutoff_guard)
+    if r_max:
         print('  [cell] box {:.2f} A > 2*r_max {:.2f} A (no image bias)'
               .format(L_min, 2.0 * r_max), flush=True)
 
@@ -816,7 +863,8 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
                     'eq_steps': eq_steps, 'prod_steps': prod_steps,
                     'pre_eq_steps': pre_eq, 'r_max': r_max,
                     'dt_fs': timestep_fs, 'thermo_interval':
-                    thermo_interval, 'seed': seed}
+                    thermo_interval, 'seed': seed,
+                    'barostat': _LAST_BAROSTAT}
             for h in lmp.md_log_header(meta):
                 log_fh.write(h + '\n')
             log_fh.flush()

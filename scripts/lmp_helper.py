@@ -940,7 +940,7 @@ def md_log_header(meta):
     out.append('# ' + '  '.join(
         '{}={}'.format(k, meta[k]) for k in (
             'x_Pt', 'T_K', 'atoms', 'grid', 'eq_steps', 'prod_steps',
-            'dt_fs', 'thermo_interval', 'seed') if k in meta))
+            'dt_fs', 'thermo_interval', 'seed', 'barostat') if k in meta))
     out.append('# units: eV, K, bar, Angstrom^3, ps  |  phase: eq/prod')
     out.append(MD_LOG_COLS)
     return out
