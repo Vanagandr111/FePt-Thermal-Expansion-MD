@@ -241,6 +241,19 @@ they do not compute coexistence densities. Sources: articles.md section C.
   - EMT Cu-Au CANNOT be an ordering test bed: ordered is +0.07
     eV/atom HIGHER than random there (no driving force), so a failing
     EMT ordering run would be an EMT fact, not a code bug.
+  - **MACE real run, A1 start, swap-MC on (v2.5.3 wiring):** 32-atom
+    FePt 50/50, T = 600 K, `--mc-every 2 --mc-attempts 0` (auto = 32
+    attempts/sweep), 700 eq+prod steps + 1200 pre-eq, CPU.
+    S rose **0.25 -> 0.50** in the first ~150 steps (10 -> 12 of 16
+    sites correct) and then plateaued at `transition` (below the 0.7
+    `L10` verdict); mean acceptance of sampled sweeps ~0.1% (one
+    sweep accepted 1/32). Interpretation: swaps DO drive ordering now
+    (the rise proves the mechanism), but at 600 K single-swap
+    acceptance collapses once S ~ 0.5 (a wrong->right pair swap costs
+    ~0.2-0.4 eV against kT = 0.052 eV), so the last 2 sites per
+    sublattice freeze on this time scale. Follow-up run at 900 K
+    (experimental ordering window 490-750 C) is the acceptance test;
+    wall time 7988 s (5.2 s/step incl. MC sweeps, CPU).
 - **Honest limits.** 0.7/0.3 are indicators (ideal = 1.0, random ~ 0),
   not a coexistence calculation. swap-MC kinetics is NOT calibrated to
   real FePt diffusion time scales: it samples the equilibrium chemical
