@@ -2,7 +2,7 @@
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![LAMMPS](https://img.shields.io/badge/LAMMPS-2Aug2023-orange)](https://www.lammps.org/)
-[![Release v2.4.11](https://img.shields.io/badge/release-v2.4.11-brightgreen)](https://github.com/Vanagandr111/FePt-Thermal-Expansion-MD/releases/tag/v2.4.11)
+[![Release v2.5.2](https://img.shields.io/badge/release-v2.5.2-brightgreen)](https://github.com/Vanagandr111/FePt-Thermal-Expansion-MD/releases/tag/v2.5.2)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
 This repository contains the complete pipeline for computing lattice parameters and
@@ -13,6 +13,10 @@ molecular dynamics (MD). Two engines share one GUI:
   potentials (MACE-MP / MatPES) on CUDA (fp16/bf16/fp32), CPU as a fallback;
   the classical **LAMMPS** pipeline (MEAM/EAM, CPU) stays available as the
   legacy mode.
+- **v2.5.2** lets the physics dictate the structure: the starting cell is
+  frame 0 only (free cell shape, MTK 9 DoF by default), melting/boiling is
+  detected and reported (`state`: solid/liquid/gas, evaporation fraction for
+  nanoparticles), and non-solid points are excluded from the CTE fit.
 - **v2.4.11** adds ordered phases (A1/L1₀/L1₂), non-cubic cells (orthorhombic
   3×4×5, octagonal prism, cuboctahedron), QHA phase stability, MC/MD order
   parameters, checkpoint resume, an honest time estimate and a game-style
@@ -28,7 +32,7 @@ for each composition.
 
 ---
 
-## Web GUI (v2.4.11)
+## Web GUI (v2.5.2)
 
 One window for the whole pipeline — mode switch, dependencies, run form,
 live console, charts:
@@ -102,7 +106,7 @@ or `.venv-mace/Scripts/python.exe gui/server.py` / `python3 gui/server.py`.
   excluded - the GUI drives an external engine Python, so the bundle
   stays small and clean). `build_exe.bat` builds it and smoke-tests the
   result on :8321; ready-made builds ship as the release asset
-  [v2.4.11](https://github.com/Vanagandr111/FePt-Thermal-Expansion-MD/releases/tag/v2.4.11).
+  [v2.5.2](https://github.com/Vanagandr111/FePt-Thermal-Expansion-MD/releases/tag/v2.5.2).
   On hosts with Smart App Control the local build may be held by the
   OS policy — use `run_gui.bat` in that case.  On start the exe POPS a
   visible browser window (cmd `start` -> `os.startfile` ->

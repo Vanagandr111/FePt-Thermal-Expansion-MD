@@ -326,8 +326,9 @@ FORM = {
     # nx*a x ny*b x nz*c, so the user can ask for exact a, b and c instead
     # of a seed multiplied by an integer number of cells.
     'a_ang': 0.0, 'b_ang': 0.0, 'c_ang': 0.0,
-    # 1 = anisotropic barostat (per-axis stress -> alpha_x/y/z, c/a of L1_0)
-    'aniso': 0,
+    # 1 (default) = FREE cell shape (MTK 9 DoF, physics dictates it);
+    # 0 = fixed shape (isotropic MTK) for comparison with older runs
+    'aniso': 1,
     # simulation system: 'fept' = Fe-Pt binary (default), 'cu' = pure copper
     'system': 'fept',
 }
@@ -2058,7 +2059,9 @@ def start_run(params):
             if axes.get(_k):
                 cmd += ['--' + _k.replace('_ang', '-ang'), str(axes[_k])]
         if aniso:
-            cmd.append('--aniso')
+            cmd.append('--aniso')      # deprecated no-op (default now)
+        else:
+            cmd.append('--iso-cell')   # explicit fixed-shape opt-out
         if not compile_enabled():
             cmd.append('--no-compile')
             log('[gui] torch.compile OFF for this run (default; '
@@ -2305,7 +2308,7 @@ def progress_summary():
 
 
 # --------------------- app status (ok / warn / error / update) ----------
-APP_VERSION = '2.4.11'
+APP_VERSION = '2.5.2'
 
 # UI languages. Russian is the default AND the only one shipped today;
 # the selector reads this table, so adding a locale is one tuple.

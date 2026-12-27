@@ -148,6 +148,43 @@ come from the new sanity machinery: `--seeds N` (report mean ± standard error),
   weights are not present in this checkout, so every MACE number in this document
   predates Phases 1–5 and should be reproduced before publication.
 
+## 7. Phase Transitions: Melting and Evaporation (structure = start position only)
+
+The chosen structure (cubic/orthorhombic start, A1/L1_0/L1_2 decoration) is
+frame 0 and nothing more. After that the physics dictates the structure:
+
+- **Free cell shape (default since v2.5.2).** The default barostat is MTK
+  9 DoF (`barostat=mtk-9dof`): a, b, c AND shear fluctuate. `--iso-cell`
+  (or GUI `aniso=0`) fixes the shape and is an explicit opt-out for
+  comparison with older runs. No positional restraints exist anywhere in
+  the MD path.
+- **Melting is detected, not hidden.** `classify_phase()` reads the
+  production [order] rows and returns `state`:
+  - `solid` — median q6 >= 0.35 (`order_params.Q_WARN_CRYSTAL`; ideal
+    fcc q6 = 0.575, liquid ~0.1-0.16 — Steinhardt et al. PRB 1983).
+  - `liquid` — q6 collapsed but the density stays >= 0.6 of the
+    STARTING-structure density: the crystal melted, the cell did not
+    fly apart yet.
+  - `gas` — q6 collapsed AND density < 0.6 of the start: the atoms
+    outran their mutual attraction; in NPT at P=0 boiling expands the
+    cell until vapour fills it (isobaric MD boiling studies).
+- **Honest reporting.** Non-solid points print `[phase] WARNING`, get
+  `state` in `all_results.csv`/`.xlsx`, and are EXCLUDED from the CTE
+  fit (`cte_report.csv` prints each excluded point): alpha is defined
+  for a solid only, and including a melting point would fake a huge CTE.
+- **Superheating is expected.** A perfect crystal melts above the
+  tabulated T_m because homogeneous nucleation has a barrier; a `liquid`
+  verdict above literature T_m is physics, not an error.
+- **Nanoparticles (pbc off, vacuum box)** get `state` from the Lindemann
+  index (delta >= 0.1 = liquid; classic 10-15% criterion) and
+  `evap_frac` — the fraction of atoms beyond 1.5 x r0 from the centre of
+  mass (r0 = relaxed starting radius). A bound drop keeps its radius
+  within ~10-20%; anything past 1.5 x r0 evaporated.
+
+Thresholds (0.35 q6, 0.6 density ratio, 1.5 r0, Lindemann 0.1) are
+indicator thresholds documented here on purpose; they classify states,
+they do not compute coexistence densities. Sources: articles.md section C.
+
 ---
 
-*Last updated: 21 Dec 2026 (physics hardening Phases 1–5)*
+*Last updated: 27 Dec 2026 (phase-transition detection, free cell shape — v2.5.2)*

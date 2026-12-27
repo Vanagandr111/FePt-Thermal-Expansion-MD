@@ -83,9 +83,11 @@ TOOLS = [
                                          'Angstrom (0 = auto)'},
                 'b_ang': {'type': 'number', 'minimum': 0, 'maximum': 12},
                 'c_ang': {'type': 'number', 'minimum': 0, 'maximum': 12},
-                'aniso': {'type': 'integer', 'enum': [0, 1],
-                          'description': '1 = anisotropic barostat: relax the '
-                                         'cell shape too (alpha_x/y/z, c/a)'},
+                'aniso': {'type': 'integer', 'enum': [0, 1], 'default': 1,
+                          'description': '1 (default) = FREE cell shape, '
+                                         'MTK 9 DoF: the physics dictates '
+                                         'the structure; 0 = fixed shape '
+                                         '(isotropic MTK, old behaviour)'},
                 'system': {'type': 'string', 'enum': ['fept', 'cu'],
                            'description': 'fept = Fe-Pt binary, cu = pure '
                                           'copper cell'},       
@@ -143,9 +145,11 @@ TOOLS = [
                                          'Angstrom (0 = auto)'},
                 'b_ang': {'type': 'number', 'minimum': 0, 'maximum': 12},
                 'c_ang': {'type': 'number', 'minimum': 0, 'maximum': 12},
-                'aniso': {'type': 'integer', 'enum': [0, 1],
-                          'description': '1 = anisotropic barostat: relax the '
-                                         'cell shape too (alpha_x/y/z, c/a)'},
+                'aniso': {'type': 'integer', 'enum': [0, 1], 'default': 1,
+                          'description': '1 (default) = FREE cell shape, '
+                                         'MTK 9 DoF: the physics dictates '
+                                         'the structure; 0 = fixed shape '
+                                         '(isotropic MTK, old behaviour)'},
                 'system': {'type': 'string', 'enum': ['fept', 'cu'],
                            'description': 'fept = Fe-Pt binary, cu = pure '
                                           'copper cell'},       

@@ -735,10 +735,10 @@ canvas.pulse{width:100%;height:auto;background:#0d141b;border:1px solid #1d2b38;
                  oninput="cellAxesChanged()">
         </div>
         <label class="ctoggle" style="margin-top:6px"
-               title="Анизотропный баростат: релаксирует не только объём, но и форму ячейки — появляются α по осям и c/a у L1₀">
+               title="Свободная форма ячейки (MTK 9 DoF, по умолчанию ВКЛ): рёбра и сдвиги релаксируются сами — структура следует за физикой. Снимите галочку, чтобы зафиксировать кубическую форму (старое поведение)">
           <input type="checkbox" id="aniso" onchange="cellAxesChanged()">
-          <span class="ctr"></span><span class="clbl">анизотропный баростат (α по осям, c/a)</span>
-          <span class="q" data-tip="Выключен — баростат меняет только объём, ячейка остаётся кубической: получается один коэффициент расширения α. Включён — разрешается менять три ребра независимо, поэтому появляются α по осям и отношение c/a (важно для L1₀ и для проверки, что решётка действительно тетрагональная, а не «в среднем кубическая»). Включайте, когда нужны α_x/α_y/α_z; для кубических металлов разницы почти нет.">?</span>
+          <span class="ctr"></span><span class="clbl">свободная форма ячейки (по умолчанию)</span>
+          <span class="q" data-tip="По умолчанию форма ячейки свободна (баростат MTK 9 Dof): выбранная структура — только стартовый кадр, дальше форму диктует физика, появляются α по осям и c/a. Снимите галочку, чтобы ячейка оставалась кубической (изотропный баростат, старое поведение — только для сравнения со старыми прогонами).">?</span>
         </label>
         <div id="cellaxes" style="font-size:12px;color:var(--dim)"></div>
         <div id="cellhint"></div>
@@ -1577,7 +1577,7 @@ function applyState(st) {
   if (!f) return;
   const ids = ['mode','model','device','precision','comp','cell_kind','nx','ny','nz',
                'grid','temps','eq','prod','seed',
-               'a_ang','b_ang','c_ang'];
+               'a_ang','b_ang','c_ang','aniso'];
   const touched = [];
   for (const k of ids) {
     if (f[k] === undefined || f[k] === null) continue;

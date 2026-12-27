@@ -94,3 +94,43 @@ def lindemann_index(distances):
     if mean <= 0:
         return None
     return float(d.std() / mean)
+
+
+def initial_radius(positions):
+    """Max distance from the centre of mass: the bound-cluster radius.
+
+    Measured on the relaxed starting cluster; the reference for the
+    evaporation fraction below.
+    """
+    pos = np.asarray(positions, float)
+    if pos.size == 0:
+        return 0.0
+    com = pos.mean(axis=0)
+    return float(np.linalg.norm(pos - com, axis=1).max())
+
+
+def evaporation_fraction(final_positions, r0, factor=1.5):
+    """Fraction of atoms beyond `factor` * r0 from the centre of mass.
+
+    In a free cluster (pbc off, vacuum box) the bound phase keeps its
+    radius within ~10-20% of r0 (thermal expansion of the drop); an
+    atom past 1.5*r0 has outrun the cohesive attraction - it evaporated.
+    `factor` = 1.5 is an indicator threshold, documented in
+    docs/PHYSICAL_VALIDATION.md section 7; returns 0.0 without data.
+    """
+    pos = np.asarray(final_positions, float)
+    if pos.size == 0 or not np.isfinite(r0) or r0 <= 0:
+        return 0.0
+    com = pos.mean(axis=0)
+    r = np.linalg.norm(pos - com, axis=1)
+    return float(np.count_nonzero(r > factor * r0) / len(r))
+
+
+def state_from_lindemann(delta, threshold=0.1):
+    """'solid' / 'liquid' from the Lindemann index (classic criterion:
+    thermal displacements above ~10% of the NN distance = melted).
+    None when delta is unavailable.
+    """
+    if delta is None or delta != delta:
+        return None
+    return 'liquid' if float(delta) >= threshold else 'solid'

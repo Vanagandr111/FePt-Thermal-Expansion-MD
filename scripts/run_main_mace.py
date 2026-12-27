@@ -73,7 +73,7 @@ from order_params import (corner_indices_from_scaled,    # noqa: E402
                             layer_indices_from_scaled,
                             bragg_williams, steinhardt_q,
                             mc_swap_sweep, number_density,
-                            long_range_order)  # noqa: E402
+                            long_range_order, Q_WARN_CRYSTAL)  # noqa: E402
 import lmpdata                                # noqa: E402
 from gen_structure import generate_structure  # noqa: E402
 
@@ -287,8 +287,15 @@ def pressure_bar(atoms):
 _LAST_BAROSTAT = 'unset'
 
 
-def _make_dynamics(atoms, T, timestep_fs, aniso=False):
-    """Build NPT integrator for the installed ASE version."""
+def _make_dynamics(atoms, T, timestep_fs, aniso=True):
+    """Build NPT integrator for the installed ASE version.
+
+    aniso=True (the DEFAULT): the cell SHAPE is free - 9 DoF MTK. The
+    chosen structure (cubic/orthorhombic start) is only the starting
+    position; every axis and shear relaxes as the physics demands.
+    aniso=False (--iso-cell): shape fixed, isotropic MTK - explicit
+    opt-out for comparisons with older runs.
+    """
     global _LAST_BAROSTAT
     # Absolute-zero test points (T=0 in the form): thermostats are not
     # defined at exactly zero target temperature, so simulate at a 1 K
@@ -297,20 +304,8 @@ def _make_dynamics(atoms, T, timestep_fs, aniso=False):
     if T_sim < 1.0:
         print('[gui] T={} K -> thermostat floor 1.0 K (0 K limit test)'.format(T))
         T_sim = 1.0
-    if aniso:
-        if MTKNPT is not None and os.environ.get('FEPT_NPT') != 'berendsen':
-            # Real anisotropic NPT: 9 DoF (a, b, c AND shear fluctuate).
-            # Required for c/a and alpha_x/y/z of L1_0 - AnisoBerendsen
-            # only rescales the axes and does NOT sample the NPT ensemble.
-            dyn = MTKNPT(atoms, timestep_fs * units.fs,
-                         temperature_K=T_sim, pressure_au=0.0,
-                         tdamp=100.0 * units.fs, pdamp=1000.0 * units.fs)
-            _LAST_BAROSTAT = 'mtk-9dof'
-            print('[gui] barostat: MTK 9 DoF (real anisotropic NPT, '
-                  'tdamp=0.1 ps, pdamp=1 ps) -> c/a and alpha_x/y/z are '
-                  'ensemble-correct', flush=True)
-            return dyn
-        # fallback: old ASE without MTKNPT, or FEPT_NPT=berendsen opt-out
+    if aniso and os.environ.get('FEPT_NPT') == 'berendsen':
+        # fallback: explicit opt-out (dev/pre-eq style)
         dyn = Langevin(atoms, timestep_fs * units.fs,
                        temperature_K=T_sim, friction=0.01 / units.fs)
         baro = AnisoBerendsen(atoms, timestep_fs * units.fs,
@@ -322,6 +317,22 @@ def _make_dynamics(atoms, T, timestep_fs, aniso=False):
               '- weak coupling, NOT a correct NPT ensemble; dev/pre-eq only',
               flush=True)
         return dyn
+    if aniso and MTKNPT is not None:
+        # DEFAULT: real anisotropic NPT, 9 DoF (a, b, c AND shear
+        # fluctuate). The starting structure defines nothing but the
+        # first frame; the trajectory shape comes from the forces.
+        dyn = MTKNPT(atoms, timestep_fs * units.fs,
+                     temperature_K=T_sim, pressure_au=0.0,
+                     tdamp=100.0 * units.fs, pdamp=1000.0 * units.fs)
+        _LAST_BAROSTAT = 'mtk-9dof'
+        print('[gui] barostat: MTK 9 DoF (free cell shape, tdamp=0.1 ps, '
+              'pdamp=1 ps) -> the structure follows the physics', flush=True)
+        return dyn
+    if aniso:
+        # old ASE without MTK 9 DoF: an honest isotropic NPT ensemble
+        # beats a weak-coupling aniso fix - fall through with a note.
+        print('[gui] this ASE has no MTK 9 DoF -> isotropic MTK NPT '
+              '(cell shape fixed by the engine, not by us)', flush=True)
     if _NPT_MODE == 'nhc' and os.environ.get('FEPT_NPT') != 'berendsen':
         # Default: real NPT - all-in-one MTK thermostat+barostat. The
         # settle gate after eq absorbs the barostat ringing and the
@@ -557,6 +568,53 @@ def arrhenius_fit(temps_K, D_cm2s):
     return -float(slope) * units.kB, float(intercept)
 
 
+# Density below this fraction of the production-start density, together
+# with a collapsed q6, reads as VAPOUR: in NPT at P=0 boiling makes the
+# cell expand until the vapour fills it, so the number density falls off
+# a cliff (isobaric MD boiling/evaporation studies). Liquid keeps ~0.9+
+# of the solid density, so 0.6 is the midpoint between the two plateaus.
+# This is an INDICATOR threshold for the state column, not a coexistence
+# calculation - see docs/PHYSICAL_VALIDATION.md section 7.
+GAS_RHO_FRAC = 0.6
+
+
+def classify_phase(prod_rows, rho_ref=None):
+    """Phase verdict of a production window: solid / liquid / gas.
+
+    `prod_rows` are the [order] rows of the production window only
+    (each has 'q6' and 'rho', None when the observable failed).
+    `rho_ref` is the density of the STARTING structure; without it the
+    first production row serves as the reference.
+
+    Physics:
+    * q6 (Lechner-Dellago, order_params) is ~0.575 for ideal fcc and
+      collapses below Q_WARN_CRYSTAL (0.35) when the bond-orientational
+      order of the crystal is gone -> melted (Steinhardt et al. 1983).
+    * density is the third witness: melting keeps it near the solid
+      value, boiling/evaporation collapses it (cell expansion at P=0).
+    * a perfect crystal SUPERHEATS above the tabulated melting point
+      (nucleation barrier), so a verdict of liquid above literature T_m
+      is expected physics, not an error.
+
+    Returns dict(state, q6_med, rho_ratio) or None without usable data.
+    """
+    qs = [r.get('q6') for r in prod_rows if r.get('q6') is not None]
+    rhos = [r.get('rho') for r in prod_rows if r.get('rho') is not None]
+    if not qs or not rhos:
+        return None
+    q6_med = float(np.median(qs))
+    rho0 = float(rho_ref) if (rho_ref and rho_ref > 0) else float(rhos[0])
+    rho_med = float(np.median(rhos))
+    ratio = rho_med / rho0 if rho0 > 0 else float('nan')
+    if q6_med >= Q_WARN_CRYSTAL:
+        state = 'solid'
+    elif ratio == ratio and ratio >= GAS_RHO_FRAC:
+        state = 'liquid'
+    else:
+        state = 'gas'
+    return {'state': state, 'q6_med': q6_med, 'rho_ratio': ratio}
+
+
 def render_snapshot(atoms, path, yaw=0.7, pitch=-0.4, dpi=150,
                    T=None, comp=None):
     """One PNG per temperature: cell frame + shaded atoms in the
@@ -671,7 +729,7 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
     chamfer=None,
     cubocta=None,
               pre_eq_steps=4000, a_ang=None, b_ang=None, c_ang=None,
-                  aniso=False, system='fept', resume=None, ckpt_dir=None,
+                  aniso=True, system='fept', resume=None, ckpt_dir=None,
                   mc_interval=0, mc_attempts=10,
               ckpt_every=200, ckpt_keep=5, model_path=None):
     """NPT run for one (composition, T) point.
@@ -909,6 +967,10 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
             print('  [ckpt] не удалось продолжить: {}'.format(_e),
                   flush=True)
     # ---- asynchronous autosave ---------------------------------------
+    # Reference density: the STARTING structure the user chose. The phase
+    # verdict measures how far the physics carried the system from it -
+    # melting keeps ~0.9 of it, boiling/evaporation collapses the cell.
+    _rho_init = number_density(atoms)
     _ckdir = (ckpt_dir or os.environ.get('FEPT_CKPT_DIR')
               or os.path.join(os.getcwd(), 'checkpoints'))
     _ck = {'dir': _ckdir, 'every': int(ckpt_every or 0),
@@ -1235,6 +1297,31 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
             '{:.3e}'.format(_d_pt * 1e-4) if _d_pt is not None else 'n/a',
             len(msd_samples)), flush=True)
 
+    # ---- phase verdict: did the starting structure survive? ----------
+    # Melting and boiling are PHYSICS, not failures: above T_m the
+    # thermal motion beats the cohesive binding and the atoms run apart.
+    # The verdict makes it visible (and keeps the fake CTE out of the
+    # fit); see classify_phase and docs/PHYSICAL_VALIDATION.md sec. 7.
+    _prod_rows = (_ph['rows'][n_eq:]
+                  if len(_ph['rows']) > n_eq else _ph['rows'])
+    verdict = classify_phase(_prod_rows, rho_ref=_rho_init)
+    if verdict:
+        _q6m, _rr = verdict['q6_med'], verdict['rho_ratio']
+        if verdict['state'] == 'solid':
+            print('  [phase] solid: median q6={:.3f} (>= {:.2f}), '
+                  'rho={:.2f}x start'.format(_q6m, Q_WARN_CRYSTAL, _rr),
+                  flush=True)
+        elif verdict['state'] == 'liquid':
+            print('  [phase] WARNING: LIQUID - median q6={:.3f} < {:.2f}, '
+                  'the crystal MELTED. a(T) here is a density measure, not '
+                  'a lattice parameter; this point is excluded from the '
+                  'CTE fit.'.format(_q6m, Q_WARN_CRYSTAL), flush=True)
+        else:
+            print('  [phase] WARNING: VAPOUR - q6={:.3f}, rho={:.2f}x '
+                  'start: the cell expanded, atoms outran their mutual '
+                  'attraction (boiling/evaporation). Excluded from the '
+                  'CTE fit.'.format(_q6m, _rr), flush=True)
+
     # # === FINAL === end-of-run summary: console tail AND md_*.log
     # (same stats block the client reads in their reference logs)
     all_press = [r[1] for r in records]
@@ -1303,6 +1390,8 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
         'seeds': 1, 'a_se': None,
         'D_Fe_cm2s': (_d_fe * 1e-4) if _d_fe is not None else None,
         'D_Pt_cm2s': (_d_pt * 1e-4) if _d_pt is not None else None,
+        'state': verdict['state'] if verdict else None,
+        'q6_med': (round(verdict['q6_med'], 4) if verdict else None),
         'order': _ph['rows'],
         'mc_accept': (float(np.nanmean([r['mc_acc'] for r in _ph['rows']
             if r['mc_acc'] is not None]))
@@ -1351,6 +1440,8 @@ def run_nanoparticle(calc, comp, T, eq_steps, prod_steps, thermo_interval,
         except Exception:                        # noqa: BLE001
             pass
     pi, pj = npart.neighbor_pairs(atoms.get_positions())
+    # bound-cluster reference radius (relaxed start) for evaporation
+    _r0 = npart.initial_radius(atoms.get_positions())
     traj_fh = None
     if traj_path:
         try:
@@ -1407,6 +1498,7 @@ def run_nanoparticle(calc, comp, T, eq_steps, prod_steps, thermo_interval,
            'shape': str(shape), 'shells': int(shells), 'n_atoms': n_at,
            'E_pot_eV_atom': None, 'E_std_eV_atom': None,
            'T_mean_K': None, 'lindemann': None,
+           'state': None, 'evap_frac': None,
            'order': [], 'mc_accept': None,
            'a_x': None, 'a_y': None, 'a_z': None, 'c_over_a': None}
     if prod:
@@ -1418,6 +1510,17 @@ def run_nanoparticle(calc, comp, T, eq_steps, prod_steps, thermo_interval,
             dser = np.stack([np.linalg.norm(s[1][pi] - s[1][pj], axis=1)
                              for s in prod])
             out['lindemann'] = npart.lindemann_index(dser)
+        # melting verdict (Lindemann >= 0.1) + evaporation: atoms that
+        # outran the cohesive attraction sit beyond 1.5 * r0
+        out['state'] = npart.state_from_lindemann(out['lindemann'])
+        out['evap_frac'] = npart.evaporation_fraction(prod[-1][1], _r0)
+        if out['state'] == 'liquid':
+            print('  [np] WARNING: LIQUID (Lindemann {:.3f} >= 0.1): the '
+                  'cluster melted'.format(out['lindemann']), flush=True)
+        if out['evap_frac'] > 0.0:
+            print('  [np] WARNING: EVAPORATION - {:.0%} of the atoms are '
+                  'beyond 1.5*r0 from the centre'.format(out['evap_frac']),
+                  flush=True)
         # MSD on COM-relative positions: no rigid translation in D
         pos = np.stack([s[1] for s in prod])
         pos = pos - pos.mean(axis=1, keepdims=True)
@@ -1459,10 +1562,27 @@ def write_cte_full(parsed_all, comps, temps, out):
                     'CTE_x', 'CTE_y', 'CTE_z',
                     'c_over_a_lo', 'c_over_a_hi', 'barostat'])
         for comp in comps:
-            pts = [(T, parsed_all[(comp, T)]['a_mean'])
-                   for T in temps if (comp, T) in parsed_all
-                   and parsed_all[(comp, T)].get('a_mean') is not None]
+            pts, skipped = [], []
+            for T in temps:
+                if (comp, T) not in parsed_all:
+                    continue
+                p = parsed_all[(comp, T)]
+                if p.get('a_mean') is None:
+                    continue
+                st = p.get('state')
+                # None/missing state = old rows without a verdict -> keep
+                if st and st != 'solid':
+                    skipped.append((T, st))
+                    continue
+                pts.append((T, p['a_mean']))
+            for T, st in skipped:
+                print('  [phase] x_Pt={:.2f}: T={}K state={} -> excluded '
+                      'from the CTE fit (alpha is defined for a solid '
+                      'only)'.format(comp, T, st))
             if len(pts) < 2:
+                if skipped:
+                    print('  [phase] x_Pt={:.2f}: no solid points left '
+                          'for the CTE fit'.format(comp))
                 continue
             pts.sort(key=lambda p: p[0])
             rep = lmp.calc_cte_report(pts)
@@ -1725,7 +1845,7 @@ def rescue_or_raise(exc, compile_on):
 def _mp_worker(tasks, out_queue, model, device, compile_mode, precision,
                eq_steps, prod_steps, interval, nx, ny, nz, cell_kind,
                base_seed, outdir=None, pre_eq_steps=4000,
-               a_ang=None, b_ang=None, c_ang=None, aniso=False):
+               a_ang=None, b_ang=None, c_ang=None, aniso=True):
     """Parallel worker: own compiled calculator on the shared GPU."""
     # Windows: spawned workers race on the shared triton cache (Permission
     # error on .cubin). Give each worker its own sub-cache; single-worker
@@ -1848,9 +1968,12 @@ def main():
                              '(0/absent = seed); the box becomes '
                              'nx*a x ny*b x nz*c' % _ax)
     ap.add_argument('--aniso', action='store_true',
-                    help='anisotropic barostat: relax the cell SHAPE too '
-                         '(per-axis stress), so c/a of L1_0 and alpha along '
-                         'x/y/z become meaningful; default is isotropic MTK')
+                    help='deprecated no-op: the free cell shape (MTK 9 DoF) '
+                         'is the DEFAULT since v2.5.2')
+    ap.add_argument('--iso-cell', action='store_true',
+                    help='FIX the cell shape (isotropic MTK): cubic stays '
+                         'cubic - only for comparison with older runs; '
+                         'default lets the physics dictate the shape')
     ap.add_argument('--system', default='fept', choices=('fept', 'cu'),
                     help='fept = Fe-Pt binary (default), cu = pure copper')
     ap.add_argument('--lc', type=float, default=None,
@@ -1933,13 +2056,17 @@ def main():
     a_ang = getattr(args, 'a_ang', None)
     b_ang = getattr(args, 'b_ang', None)
     c_ang = getattr(args, 'c_ang', None)
-    aniso = bool(getattr(args, 'aniso', False))
+    aniso = not bool(getattr(args, 'iso_cell', False))
     system = getattr(args, 'system', 'fept') or 'fept'
     if system != 'fept':
         print('[gui] system: {} (single-element cell)'.format(system), flush=True)
     if aniso:
-        print('[gui] anisotropic barostat requested: cell shape will relax '
-              '(a, b, c free)', flush=True)
+        print('[gui] cell shape is FREE (MTK 9 DoF): the starting '
+              'structure is only frame 0, the physics dictates the rest',
+              flush=True)
+    else:
+        print('[gui] --iso-cell: cell shape FIXED (isotropic MTK) - '
+              'not the physics-dictated default', flush=True)
     _nat = 4 * nx * ny * nz
     pre_eq = pre_eq_budget(getattr(args, 'pre_eq', 4000), _nat)
     if pre_eq:
@@ -2263,7 +2390,8 @@ def main():
             _w = _csv.writer(_fh, delimiter=';')
             _w.writerow(['shape', 'shells', 'x_Pt', 'T_K', 'N',
                          'E_pot_eV_atom', 'E_std_eV_atom', 'T_mean_K',
-                         'lindemann', 'D_Fe_cm2s', 'D_Pt_cm2s',
+                         'lindemann', 'state', 'evap_frac',
+                         'D_Fe_cm2s', 'D_Pt_cm2s',
                          'n_points', 'runtime_s'])
             for (_c, _t), _pr in sorted(parsed_all.items()):
                 if not isinstance(_pr, dict):
@@ -2275,6 +2403,8 @@ def main():
                     _f(_pr.get('E_std_eV_atom')),
                     _f(_pr.get('T_mean_K'), '{:.1f}'),
                     _f(_pr.get('lindemann'), '{:.4f}'),
+                    _pr.get('state') or '',
+                    _f(_pr.get('evap_frac'), '{:.3f}'),
                     _f(_pr.get('D_Fe_cm2s'), '{:.3e}'),
                     _f(_pr.get('D_Pt_cm2s'), '{:.3e}'),
                     _pr.get('n_points', 0),

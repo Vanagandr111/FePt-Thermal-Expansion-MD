@@ -655,7 +655,7 @@ def write_csv(parsed_all, comps, temps, out, seed,
         header += ['seed'] + ['a_x_Angstrom', 'a_y_Angstrom', 'a_z_Angstrom',
                               'c_over_a', 'barostat'] + \
             ['nve_drift_meV', 'seeds', 'a_se'] + \
-            ['D_Fe_cm2s', 'D_Pt_cm2s']
+            ['D_Fe_cm2s', 'D_Pt_cm2s'] + ['state']
         w.writerow(header)
 
         for comp in comps:
@@ -695,6 +695,7 @@ def write_csv(parsed_all, comps, temps, out, seed,
                         _dv = p.get(_dk)
                         row += ['' if _dv is None or _dv != _dv
                                 else '{:.3e}'.format(_dv)]
+                    row += [p.get('state') or '']
                     w.writerow(row)
 
     print('  CSV: {}'.format(csv_path))
@@ -763,7 +764,7 @@ def _write_xlsx(parsed_all, comps, temps, out, seed,
     header += ['seed'] + ['a_x_Angstrom', 'a_y_Angstrom', 'a_z_Angstrom',
                           'c_over_a', 'barostat'] + \
         ['nve_drift_meV', 'seeds', 'a_se'] + \
-        ['D_Fe_cm2s', 'D_Pt_cm2s']
+        ['D_Fe_cm2s', 'D_Pt_cm2s'] + ['state']
 
     # Number formats per column index (0-based)
     num_fmts = {
@@ -824,6 +825,7 @@ def _write_xlsx(parsed_all, comps, temps, out, seed,
                     _dv = p.get(_dk)
                     vals += [None if _dv is None or _dv != _dv
                              else float(_dv)]
+                vals += [p.get('state') or '']
 
                 for ci, val in enumerate(vals):
                     cell = ws.cell(row=row_idx, column=ci + 1, value=val)
