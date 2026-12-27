@@ -88,6 +88,16 @@ TOOLS = [
                                          'MTK 9 DoF: the physics dictates '
                                          'the structure; 0 = fixed shape '
                                          '(isotropic MTK, old behaviour)'},
+                'mc_every': {'type': 'integer', 'minimum': 0, 'default': 0,
+                             'description': 'swap-MC chemical rearrangement '
+                                            '(A1 <-> L1_0/L1_2): attempt '
+                                            'Fe<->Pt swaps every N MD '
+                                            'steps; 0 = off (plain MD, '
+                                            'MSD/D kept)'},
+                'mc_attempts': {'type': 'integer', 'minimum': 1,
+                                'default': 10,
+                                'description': 'swap attempts per sweep '
+                                               'when mc_every > 0'},
                 'system': {'type': 'string', 'enum': ['fept', 'cu'],
                            'description': 'fept = Fe-Pt binary, cu = pure '
                                           'copper cell'},       
@@ -150,6 +160,16 @@ TOOLS = [
                                          'MTK 9 DoF: the physics dictates '
                                          'the structure; 0 = fixed shape '
                                          '(isotropic MTK, old behaviour)'},
+                'mc_every': {'type': 'integer', 'minimum': 0, 'default': 0,
+                             'description': 'swap-MC chemical rearrangement '
+                                            '(A1 <-> L1_0/L1_2): attempt '
+                                            'Fe<->Pt swaps every N MD '
+                                            'steps; 0 = off (plain MD, '
+                                            'MSD/D kept)'},
+                'mc_attempts': {'type': 'integer', 'minimum': 1,
+                                'default': 10,
+                                'description': 'swap attempts per sweep '
+                                               'when mc_every > 0'},
                 'system': {'type': 'string', 'enum': ['fept', 'cu'],
                            'description': 'fept = Fe-Pt binary, cu = pure '
                                           'copper cell'},       
@@ -362,7 +382,8 @@ def require_gui():
 def form_keys(args):
     keys = ('mode', 'model', 'device', 'precision', 'comp', 'grid', 'temps',
             'eq', 'prod', 'seed', 'cell_kind', 'nx', 'ny', 'nz',
-            'a_ang', 'b_ang', 'c_ang', 'aniso', 'system')
+            'a_ang', 'b_ang', 'c_ang', 'aniso', 'system',
+            'mc_every', 'mc_attempts')
     return {k: args[k] for k in keys if k in args and args[k] is not None}
 
 

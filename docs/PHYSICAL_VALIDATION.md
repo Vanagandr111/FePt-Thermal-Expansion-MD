@@ -185,6 +185,47 @@ Thresholds (0.35 q6, 0.6 density ratio, 1.5 r0, Lindemann 0.1) are
 indicator thresholds documented here on purpose; they classify states,
 they do not compute coexistence densities. Sources: articles.md section C.
 
+## 8. Chemical Ordering: A1 <-> L1_0 Rearrangement (swap-MC)
+
+- **The physics.** FePt 50/50 has two competing chemical arrangements:
+  A1 (disordered fcc solid solution) and L1_0 (alternating (001) Fe/Pt
+  half-planes, tetragonal). L1_0 has the LOWER enthalpy of formation, so
+  below the ordering temperature thermodynamics drives A1 -> L1_0; the
+  kinetics needs atom mobility (vacancy-mediated diffusion, annealing —
+  experiment: 490-750 C, articles.md D3). Our MD cell has no vacancies
+  and runs for ps: Fe and Pt never exchange in plain MD, so plain MD
+  CANNOT order A1. That is a timescale fact, not a potential error.
+- **Implementation.** `--mc-every N --mc-attempts K` (GUI field
+  «Перестройка A1 <-> L1_0 (swap-MC)») inserts a Metropolis Fe<->Pt
+  swap sweep every N MD steps (`order_params.mc_swap_sweep`, energy-only
+  trials — no stress/autograd per attempt). Default `mc_every=0` (off):
+  while swaps are on, MSD/D is skipped (swap moves are not physical
+  diffusion and would fake D).
+- **Verdict.** S (Bragg-Williams long-range order) is evaluated on the
+  L1_0 sublattice pair chosen by COMPOSITION (x_Pt=0.5 -> L1_0;
+  0.25/0.75 -> L1_2), not by the START structure — an A1 start must be
+  able to show ordering. Per temperature the run reports `S_med`,
+  `S_end`, `order_state` (`L10` when S >= 0.7, `A1` when S <= 0.3,
+  else `transition`) in all_results.csv/.xlsx and order_T*.json.
+- **Verification (27 Dec 2026).**
+  - Unit tests: ideal L1_0 cell gives S ~ 1, random A1 ~ 0. This
+    required a bug fix: fcc (001) has TWO half-planes per cell (z = 0
+    and z = 0.5), and the old `round(z) % 2` merged them (S was 0 for
+    the ideal L1_0). Now: `round(2*z) % 2`.
+  - Swap-MC smoke (typed-LJ test model where ordering lowers the
+    energy): S 0.11 -> 1.00 at low T (A1 -> L1_0 complete in 16
+    sweeps) and S 1.00 -> 0.11 at high T (order melts away) —
+    SMOKE_ORDER: PASS. L1_0 picked the y axis spontaneously; the
+    metric therefore takes max over all three axes.
+  - EMT Cu-Au CANNOT be an ordering test bed: ordered is +0.07
+    eV/atom HIGHER than random there (no driving force), so a failing
+    EMT ordering run would be an EMT fact, not a code bug.
+- **Honest limits.** 0.7/0.3 are indicators (ideal = 1.0, random ~ 0),
+  not a coexistence calculation. swap-MC kinetics is NOT calibrated to
+  real FePt diffusion time scales: it samples the equilibrium chemical
+  order, it does not model vacancy migration or domain-wall motion.
+  Sources: articles.md section D.
+
 ---
 
-*Last updated: 27 Dec 2026 (phase-transition detection, free cell shape — v2.5.2)*
+*Last updated: 27 Dec 2026 (phase-transition detection v2.5.2; chemical ordering A1 <-> L1_0 swap-MC)*

@@ -73,7 +73,8 @@ from order_params import (corner_indices_from_scaled,    # noqa: E402
                             layer_indices_from_scaled,
                             bragg_williams, steinhardt_q,
                             mc_swap_sweep, number_density,
-                            long_range_order, Q_WARN_CRYSTAL)  # noqa: E402
+                            long_range_order, order_summary,
+                            Q_WARN_CRYSTAL)  # noqa: E402
 import lmpdata                                # noqa: E402
 from gen_structure import generate_structure  # noqa: E402
 
@@ -1160,7 +1161,19 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
             if _bucket > _ph['last_mc']:
                 _ph['last_mc'] = _bucket
                 _mc_sweep()
-        _s_val = long_range_order(atoms, kind, float(comp),
+        # Chemical-order sublattice follows the COMPOSITION, not the
+        # starting cell: at x_Pt=0.5 the L1_0 layers must be checked
+        # even when the run STARTED from a random A1 cell - kind='a1'
+        # has a single sublattice, so S there would sit at 0 forever
+        # and an A1 -> L1_0 rearrangement could never be seen.
+        if abs(float(comp) - 0.5) < 1e-6:
+            _lro_kind = 'l10'
+        elif min(abs(float(comp) - 0.25),
+                 abs(float(comp) - 0.75)) < 1e-6:
+            _lro_kind = 'l12'
+        else:
+            _lro_kind = kind
+        _s_val = long_range_order(atoms, _lro_kind, float(comp),
                                   _init_scaled, int(nx or 1),
                                   int(ny or 1), int(nz or 1))
         _q4 = steinhardt_q(atoms, 4)
@@ -1322,6 +1335,23 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
                   'attraction (boiling/evaporation). Excluded from the '
                   'CTE fit.'.format(_q6m, _rr), flush=True)
 
+    # ---- chemical order verdict (A1 <-> L1_0/L1_2) ------------------
+    # S is the Bragg-Williams long-range order of the production
+    # window; the label makes the rearrangement visible in the log
+    # and in all_results.csv. Swap-MC (mc_every) is what actually
+    # MOVES S on a ps timescale: plain MD has no vacancies, so
+    # A1 -> L1_0 needs swap attempts (see docs/PHYSICAL_VALIDATION.md
+    # sec. 8 for the physics and the literature).
+    _ord_name = ('L10' if abs(float(comp) - 0.5) < 1e-6
+                 else ('L12' if min(abs(float(comp) - 0.25),
+                                    abs(float(comp) - 0.75)) < 1e-6
+                       else 'ordered'))
+    _ords = order_summary(_prod_rows, ordered=_ord_name)
+    print('  [order] S_med={} S_end={} -> {} (mc swaps: {})'.format(
+        _ords['S_med'], _ords['S_end'], _ords['order_state'],
+        'every {} steps'.format(_ph['mc_every']) if _ph['on'] else 'off'),
+        flush=True)
+
     # # === FINAL === end-of-run summary: console tail AND md_*.log
     # (same stats block the client reads in their reference logs)
     all_press = [r[1] for r in records]
@@ -1392,6 +1422,9 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
         'D_Pt_cm2s': (_d_pt * 1e-4) if _d_pt is not None else None,
         'state': verdict['state'] if verdict else None,
         'q6_med': (round(verdict['q6_med'], 4) if verdict else None),
+        'S_med': _ords['S_med'],
+        'S_end': _ords['S_end'],
+        'order_state': _ords['order_state'],
         'order': _ph['rows'],
         'mc_accept': (float(np.nanmean([r['mc_acc'] for r in _ph['rows']
             if r['mc_acc'] is not None]))

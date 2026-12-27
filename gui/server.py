@@ -329,6 +329,10 @@ FORM = {
     # 1 (default) = FREE cell shape (MTK 9 DoF, physics dictates it);
     # 0 = fixed shape (isotropic MTK) for comparison with older runs
     'aniso': 1,
+    # swap-MC chemical rearrangement (A1 <-> L1_0/L1_2): attempt a
+    # Fe<->Pt swap every N MD steps; 0 = OFF (plain MD keeps MSD/D -
+    # there are no vacancies in the cell to move atoms on ps scales).
+    'mc_every': 0, 'mc_attempts': 10,
     # simulation system: 'fept' = Fe-Pt binary (default), 'cu' = pure copper
     'system': 'fept',
 }
@@ -816,7 +820,8 @@ FORM_KEYS = ('mode', 'model', 'device', 'precision', 'comp', 'grid', 'temps',
              'seed', 'elem_a', 'elem_b',
              # cell shape: kind of lattice + per-axis replication
              'cell_kind', 'nx', 'ny', 'nz', 'chamfer', 'cubocta',
-             'a_ang', 'b_ang', 'c_ang', 'aniso', 'system')
+             'a_ang', 'b_ang', 'c_ang', 'aniso', 'system',
+             'mc_every', 'mc_attempts')
 
 
 def build_estimate(form):
@@ -1977,6 +1982,8 @@ def start_run(params):
         comp = 0.0
         cell_kind = 'a1'
     aniso = bool(int(merged.get('aniso') or 0))
+    mc_every = int(merged.get('mc_every', 0) or 0)
+    mc_attempts = int(merged.get('mc_attempts', 10) or 10)
     eq = int(merged.get('eq', 500))
     prod = int(merged.get('prod', 1000))
     temps = [int(t) for t in str(merged.get('temps', '300 1200')).split()]
@@ -2062,6 +2069,13 @@ def start_run(params):
             cmd.append('--aniso')      # deprecated no-op (default now)
         else:
             cmd.append('--iso-cell')   # explicit fixed-shape opt-out
+        if mc_every > 0:
+            cmd += ['--mc-every', str(mc_every),
+                    '--mc-attempts', str(max(1, mc_attempts))]
+            log('[gui] swap-MC: Fe<->Pt attempts every {} steps, '
+                '{} per sweep (A1 <-> L1_0 rearrangement; MSD/D is '
+                'skipped while swaps are on)'.format(
+                    mc_every, max(1, mc_attempts)))
         if not compile_enabled():
             cmd.append('--no-compile')
             log('[gui] torch.compile OFF for this run (default; '

@@ -103,7 +103,13 @@ def sublattice_sites(kind, sc, nx, ny, nz):
     if kind == 'l10':
         sites = []
         for ax in range(3):
-            layer = np.round(prod[:, ax]).astype(int) % 2
+            # fcc (001) has TWO sub-planes per cell: basis z=0 and
+            # z=0.5. Plain round(prod)%2 merged them (np.round(0.5)
+            # is 0), so a perfect L1_0 read S=0: every mixed parity
+            # held Pt_frac 0.500. Index the half-planes instead:
+            # round(2*prod)%2 puts the alternating Fe/Pt planes of
+            # L1_0 on different parities (verified: 0.000 / 1.000).
+            layer = np.round(2.0 * prod[:, ax]).astype(int) % 2
             for parity in (0, 1):
                 sites.append(np.where(layer == parity)[0])
         return sites
@@ -150,6 +156,52 @@ def long_range_order(atoms, kind, comp, init_scaled, nx, ny, nz):
     if best == float('-inf'):
         return float('nan')
     return max(0.0, min(1.0, best))
+
+
+# Bragg-Williams S verdict thresholds (indicators, not a coexistence
+# calculation): ideal L1_0/L1_2 reads 1.0, a random A1 solution reads
+# ~0 with a sampling spread that shrinks with cell size; 0.7 / 0.3 sit
+# in the empty gap between them. Documented in
+# docs/PHYSICAL_VALIDATION.md sec. 8.
+ORDERED_MIN = 0.7
+DISORDERED_MAX = 0.3
+
+
+def order_label(s, ordered='L10'):
+    """A1 / transition / L10 verdict from a Bragg-Williams S value.
+
+    `ordered` names the ordered phase for this composition ('L10' at
+    x=0.5, 'L12' at x=0.25/0.75). None/NaN -> 'n/a'.
+    """
+    if s is None:
+        return 'n/a'
+    try:
+        s = float(s)
+    except (TypeError, ValueError):
+        return 'n/a'
+    if s != s:
+        return 'n/a'
+    if s >= ORDERED_MIN:
+        return str(ordered)
+    if s <= DISORDERED_MAX:
+        return 'A1'
+    return 'transition'
+
+
+def order_summary(rows, ordered='L10'):
+    """Aggregate the production S(t) rows into end-state numbers.
+
+    rows: the `_ph['rows']` dicts ({'S': ...} or None). Returns
+    S_med / S_end over the rows that carry a value, plus the
+    order_label verdict of the median.
+    """
+    vals = [float(r['S']) for r in (rows or [])
+            if isinstance(r, dict) and r.get('S') is not None]
+    if not vals:
+        return {'S_med': None, 'S_end': None, 'order_state': 'n/a'}
+    med = float(np.median(vals))
+    return {'S_med': round(med, 4), 'S_end': round(vals[-1], 4),
+            'order_state': order_label(med, ordered)}
 
 
 def _bonds_top12(atoms, r_max):

@@ -740,6 +740,16 @@ canvas.pulse{width:100%;height:auto;background:#0d141b;border:1px solid #1d2b38;
           <span class="ctr"></span><span class="clbl">свободная форма ячейки (по умолчанию)</span>
           <span class="q" data-tip="По умолчанию форма ячейки свободна (баростат MTK 9 Dof): выбранная структура — только стартовый кадр, дальше форму диктует физика, появляются α по осям и c/a. Снимите галочку, чтобы ячейка оставалась кубической (изотропный баростат, старое поведение — только для сравнения со старыми прогонами).">?</span>
         </label>
+        <label style="margin-top:8px">Перестройка A1 &#8596; L1<sub>0</sub> (swap-MC)
+          <span class="q" data-tip="В чистой МД нет вакансий, поэтому атомы Fe/Pt не меняются местами на пс-масштабе и упорядочение не идёт. Swap-MC каждые N шагов делает попытки обмена Fe и Pt по правилу Метрополиса: обмен, выгодный по энергии, принимается — так A1 перестраивается в L10, если он выгоднее (энтальпия ниже). Поле 0 = выключено (тогда считаются MSD и коэффициенты диффузии; при включённых обменах MSD/D пропусаются — обмены несут собственную непроизвольную кинетику). Пороги вердикта: S &#8805; 0.7 = упорядочено, S &#8804; 0.3 = A1.">?</span>
+        </label>
+        <div class="cellrow">
+          <input id="mc_every" type="number" min="0" step="1" value="0"
+                 placeholder="шаг (0 = выкл)"
+                 title="Делать sweep обменов Fe&lt;-&gt;Pt каждые N шагов МД (0 = выключено)">
+          <input id="mc_attempts" type="number" min="1" step="1" value="10"
+                 title="Число попыток обмена за один sweep">
+        </div>
         <div id="cellaxes" style="font-size:12px;color:var(--dim)"></div>
         <div id="cellhint"></div>
       </div>
@@ -1577,7 +1587,8 @@ function applyState(st) {
   if (!f) return;
   const ids = ['mode','model','device','precision','comp','cell_kind','nx','ny','nz',
                'grid','temps','eq','prod','seed',
-               'a_ang','b_ang','c_ang','aniso'];
+               'a_ang','b_ang','c_ang','aniso',
+               'mc_every','mc_attempts'];
   const touched = [];
   for (const k of ids) {
     if (f[k] === undefined || f[k] === null) continue;
@@ -1885,6 +1896,8 @@ function collectForm() {
     b_ang: +($('b_ang') ? $('b_ang').value : 0) || 0,
     c_ang: +($('c_ang') ? $('c_ang').value : 0) || 0,
     aniso: ($('aniso') && $('aniso').checked) ? 1 : 0,
+    mc_every: +($('mc_every') ? $('mc_every').value : 0) || 0,
+    mc_attempts: +($('mc_attempts') ? $('mc_attempts').value : 10) || 10,
     grid: Math.max(+$('nx').value || 4, +$('ny').value || 4,
                    +$('nz').value || 4),
     temps: $('temps').value,
