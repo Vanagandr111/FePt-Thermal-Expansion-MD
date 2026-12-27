@@ -72,7 +72,8 @@ from aniso_barostat import AnisoBerendsen, IsoBerendsen     # noqa: E402  (no to
 from order_params import (corner_indices_from_scaled,    # noqa: E402
                             layer_indices_from_scaled,
                             bragg_williams, steinhardt_q,
-                            mc_swap_sweep, number_density,
+                            mc_swap_sweep, mc_attempts_eff,
+                            number_density,
                             long_range_order, order_summary,
                             Q_WARN_CRYSTAL)  # noqa: E402
 import lmpdata                                # noqa: E402
@@ -731,7 +732,7 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
     cubocta=None,
               pre_eq_steps=4000, a_ang=None, b_ang=None, c_ang=None,
                   aniso=True, system='fept', resume=None, ckpt_dir=None,
-                  mc_interval=0, mc_attempts=10,
+                  mc_interval=0, mc_attempts=0,
               ckpt_every=200, ckpt_keep=5, model_path=None):
     """NPT run for one (composition, T) point.
 
@@ -1093,16 +1094,16 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
     # A pinned sublattice reported S = -1/3 for a perfectly ordered
     # L1_2 cell whose order simply lives on another sublattice.
     _ph = {'on': bool(mc_interval), 'mc_every': int(mc_interval or 0),
-           'last_mc': -1, 'acc': float('nan'), 'rows': []}
+           'acc': float('nan'), 'rows': []}
     _rng = np.random.default_rng(seed)
 
     def _mc_sweep():
         sym = atoms.get_chemical_symbols()
         idx_fe = [i for i, s in enumerate(sym) if s == 'Fe']
         idx_pt = [i for i, s in enumerate(sym) if s == 'Pt']
-        _ph['acc'] = mc_swap_sweep(atoms, atoms.calc, max(1.0, float(T)),
-                                   int(mc_attempts or 10), idx_fe, idx_pt,
-                                   _rng)
+        _ph['acc'] = mc_swap_sweep(
+            atoms, atoms.calc, max(1.0, float(T)),
+            mc_attempts_eff(mc_attempts, len(atoms)), idx_fe, idx_pt, _rng)
 
     def collect():
         # xyz_fh is assigned below on write errors -> must be nonlocal,
@@ -1156,11 +1157,10 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
                 log_fh.flush()
         # --- observables: only on thermo samples, never per MD step ----
         _step = int(getattr(dyn_md, 'nsteps', 0))
-        if _ph['on'] and _ph['mc_every'] > 0:
-            _bucket = _step // _ph['mc_every']
-            if _bucket > _ph['last_mc']:
-                _ph['last_mc'] = _bucket
-                _mc_sweep()
+        # (swap-MC sweeps live in their own dyn_md.attach, see below:
+        #  they must fire every mc_every MD steps regardless of the
+        #  thermo interval, otherwise mc_every < interval collapsed
+        #  several buckets into one sweep and ordering crawled)
         # Chemical-order sublattice follows the COMPOSITION, not the
         # starting cell: at x_Pt=0.5 the L1_0 layers must be checked
         # even when the run STARTED from a random A1 cell - kind='a1'
@@ -1195,6 +1195,10 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
     # collector fires once more at nsteps==0 right when run() starts)
     emit['on'] = True
     dyn_md.attach(collect, interval=thermo_interval)
+    if _ph['on'] and _ph['mc_every'] > 0:
+        # own cadence: one Metropolis sweep every mc_every MD steps,
+        # independent of the thermo sample interval
+        dyn_md.attach(_mc_sweep, interval=_ph['mc_every'])
     try:
         dyn_md.run(eq_steps)
         # Barostat settle gate: production must not start while the cell is
@@ -1878,7 +1882,9 @@ def rescue_or_raise(exc, compile_on):
 def _mp_worker(tasks, out_queue, model, device, compile_mode, precision,
                eq_steps, prod_steps, interval, nx, ny, nz, cell_kind,
                base_seed, outdir=None, pre_eq_steps=4000,
-               a_ang=None, b_ang=None, c_ang=None, aniso=True):
+               a_ang=None, b_ang=None, c_ang=None, aniso=True,
+               chamfer=0.0, cubocta=0.0, system='fept',
+               mc_interval=0, mc_attempts=0):
     """Parallel worker: own compiled calculator on the shared GPU."""
     # Windows: spawned workers race on the shared triton cache (Permission
     # error on .cubin). Give each worker its own sub-cache; single-worker
@@ -1930,11 +1936,13 @@ def _mp_worker(tasks, out_queue, model, device, compile_mode, precision,
                     calc, comp, T, eq_steps, prod_steps, interval,
                     seed=base_seed, grid=max(nx, ny, nz), prepare=False,
                     md_log=md_log, nx=nx, ny=ny, nz=nz, kind=cell_kind,
-                    chamfer=getattr(args, 'chamfer', 0.0) or 0.0,
-                    cubocta=getattr(args, 'cubocta', 0.0) or 0.0,
+                    chamfer=chamfer,
+                    cubocta=cubocta,
                     pre_eq_steps=pre_eq_steps,
                     a_ang=a_ang, b_ang=b_ang, c_ang=c_ang, aniso=aniso,
-                    system=system)
+                    system=system,
+                    mc_interval=mc_interval,
+                    mc_attempts=mc_attempts)
                 break
             except Exception as e:               # noqa: BLE001
                 if not rescue_or_raise(e, compile_mode):
@@ -1969,8 +1977,10 @@ def main():
     ap.add_argument('--mc-every', type=int, default=0,
                     help='hybrid MC/MD: swap Fe<->Pt every N MD steps '
                          '(0 = off)')
-    ap.add_argument('--mc-attempts', type=int, default=10,
-                    help='Metropolis swap attempts per MC sweep')
+    ap.add_argument('--mc-attempts', type=int, default=0,
+                    help='Metropolis swap attempts per MC sweep '
+                         '(0 = auto: one attempt per atom, a textbook '
+                         'MC sweep)')
     ap.add_argument('--grid', type=int, default=None,
                     help='supercell replication N: atoms=4*N^3 '
                          '(4 -> 256 atoms, 2 -> 32; default 4, quick: 2)')
@@ -2268,7 +2278,7 @@ def main():
                                     mc_interval=getattr(args, 'mc_every',
                                                        0) or 0,
                                     mc_attempts=getattr(args, 'mc_attempts',
-                                                       10),
+                                                       0),
                                     ckpt_every=getattr(args, 'ckpt_every',
                                                       200),
                                     model_path=model)
@@ -2326,7 +2336,12 @@ def main():
                       getattr(args, 'a_ang', None),
                       getattr(args, 'b_ang', None),
                       getattr(args, 'c_ang', None),
-                      bool(getattr(args, 'aniso', False))))
+                      bool(getattr(args, 'aniso', False)),
+                      getattr(args, 'chamfer', 0.0) or 0.0,
+                      getattr(args, 'cubocta', 0.0) or 0.0,
+                      system,
+                      getattr(args, 'mc_every', 0) or 0,
+                      getattr(args, 'mc_attempts', 0) or 0))
             p.start()
             procs.append(p)
         # Collect with timeout: a dead worker must fail fast instead of

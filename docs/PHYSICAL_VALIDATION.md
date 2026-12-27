@@ -201,6 +201,27 @@ they do not compute coexistence densities. Sources: articles.md section C.
   trials — no stress/autograd per attempt). Default `mc_every=0` (off):
   while swaps are on, MSD/D is skipped (swap moves are not physical
   diffusion and would fake D).
+- **What made ordering actually reachable (v2.5.3).** Three defects
+  blocked it and are now fixed:
+  1. *Sweeps were throttled by the thermo interval.* The sweep lived
+     inside `collect()`, which fires every `--interval` (default 100)
+     steps: with `mc_every < interval` several buckets collapsed into
+     ONE sweep. Now `dyn_md.attach(_mc_sweep, interval=mc_every)` runs
+     on its own cadence.
+  2. *A fixed 10 attempts per sweep cannot rearrange 256 atoms.*
+     `mc_attempts=0` (the new default everywhere: CLI, GUI, MCP) means
+     one trial move per atom — a textbook MC sweep (`mc_attempts_eff`).
+  3. *The GPU worker branch dropped the MC knobs entirely* (no
+     `mc_interval`/`mc_attempts` in `_mp_worker`'s signature, plus
+     module-global `args`/`system` references that a spawned process
+     does not have). The worker now takes them as plain parameters and
+     forwards them to `run_point`.
+- **Driving force (measured).** MACE-MP-0-large, 256-atom FePt 50/50,
+  a=3.86 A, 0 K static energies: E(L1_0) = -7.382673 eV/atom vs
+  E(A1 random) = -7.277237 +- 0.006049 eV/atom (n=3) ->
+  dE = -0.105436 eV/atom in favour of L1_0; dE/kT = -1.22 at 1000 K,
+  -0.82 at 1500 K. The potential provides the ordering force; plain MD
+  just cannot move atoms across sublattices on ps scales.
 - **Verdict.** S (Bragg-Williams long-range order) is evaluated on the
   L1_0 sublattice pair chosen by COMPOSITION (x_Pt=0.5 -> L1_0;
   0.25/0.75 -> L1_2), not by the START structure — an A1 start must be
@@ -228,4 +249,4 @@ they do not compute coexistence densities. Sources: articles.md section C.
 
 ---
 
-*Last updated: 27 Dec 2026 (phase-transition detection v2.5.2; chemical ordering A1 <-> L1_0 swap-MC)*
+*Last updated: 27 Dec 2026 (v2.5.3: swap-MC wiring/auto attempts — ordering reachable; phase-transition detection v2.5.2; chemical ordering A1 <-> L1_0 swap-MC)*

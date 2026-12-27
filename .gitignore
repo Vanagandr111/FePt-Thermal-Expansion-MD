@@ -80,6 +80,7 @@ buildtools-venv/
 # GUI run results (results_mace_* / results_lammps_*)
 results_*/
 # scratch test dirs
+scratch/
 build*.log
 # triton JIT cache (runtime, per-PID)
 .cache/

@@ -747,8 +747,8 @@ canvas.pulse{width:100%;height:auto;background:#0d141b;border:1px solid #1d2b38;
           <input id="mc_every" type="number" min="0" step="1" value="0"
                  placeholder="шаг (0 = выкл)"
                  title="Делать sweep обменов Fe&lt;-&gt;Pt каждые N шагов МД (0 = выключено)">
-          <input id="mc_attempts" type="number" min="1" step="1" value="10"
-                 title="Число попыток обмена за один sweep">
+          <input id="mc_attempts" type="number" min="0" step="1" value="0"
+                 title="Число попыток обмена за один sweep (0 = авто: одна попытка на атом)">
         </div>
         <div id="cellaxes" style="font-size:12px;color:var(--dim)"></div>
         <div id="cellhint"></div>
@@ -1897,7 +1897,7 @@ function collectForm() {
     c_ang: +($('c_ang') ? $('c_ang').value : 0) || 0,
     aniso: ($('aniso') && $('aniso').checked) ? 1 : 0,
     mc_every: +($('mc_every') ? $('mc_every').value : 0) || 0,
-    mc_attempts: +($('mc_attempts') ? $('mc_attempts').value : 10) || 10,
+    mc_attempts: +($('mc_attempts') ? $('mc_attempts').value : 0) || 0,
     grid: Math.max(+$('nx').value || 4, +$('ny').value || 4,
                    +$('nz').value || 4),
     temps: $('temps').value,

@@ -94,10 +94,12 @@ TOOLS = [
                                             'Fe<->Pt swaps every N MD '
                                             'steps; 0 = off (plain MD, '
                                             'MSD/D kept)'},
-                'mc_attempts': {'type': 'integer', 'minimum': 1,
-                                'default': 10,
+                'mc_attempts': {'type': 'integer', 'minimum': 0,
+                                'default': 0,
                                 'description': 'swap attempts per sweep '
-                                               'when mc_every > 0'},
+                                               'when mc_every > 0 '
+                                               '(0 = auto: one attempt '
+                                               'per atom)'},
                 'system': {'type': 'string', 'enum': ['fept', 'cu'],
                            'description': 'fept = Fe-Pt binary, cu = pure '
                                           'copper cell'},       
@@ -166,10 +168,12 @@ TOOLS = [
                                             'Fe<->Pt swaps every N MD '
                                             'steps; 0 = off (plain MD, '
                                             'MSD/D kept)'},
-                'mc_attempts': {'type': 'integer', 'minimum': 1,
-                                'default': 10,
+                'mc_attempts': {'type': 'integer', 'minimum': 0,
+                                'default': 0,
                                 'description': 'swap attempts per sweep '
-                                               'when mc_every > 0'},
+                                               'when mc_every > 0 '
+                                               '(0 = auto: one attempt '
+                                               'per atom)'},
                 'system': {'type': 'string', 'enum': ['fept', 'cu'],
                            'description': 'fept = Fe-Pt binary, cu = pure '
                                           'copper cell'},       

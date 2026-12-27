@@ -276,6 +276,23 @@ def steinhardt_q6_real(atoms, r_cut=R_CUT_DEFAULT):
     return steinhardt_q(atoms, 6, r_cut)
 
 
+def mc_attempts_eff(requested, natoms):
+    """Resolve the swap attempts per sweep: <=0/None -> one per atom.
+
+    A textbook MC sweep is one trial move per atom; the old fixed default
+    of 10 attempts could not rearrange a 256-atom cell in any reasonable
+    run length, so ordering never converged. Explicit positive values are
+    honoured unchanged (tests and tuned runs pass them).
+    """
+    try:
+        req = int(requested)
+    except (TypeError, ValueError):
+        req = 0
+    if req <= 0:
+        return max(1, int(natoms))
+    return req
+
+
 def mc_swap_sweep(atoms, calc, temp_k, attempts, idx_a, idx_b, rng):
     """K Metropolis Fe<->Pt swap attempts, energy only (no forces).
 

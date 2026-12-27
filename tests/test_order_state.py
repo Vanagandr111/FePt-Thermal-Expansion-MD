@@ -98,3 +98,72 @@ def test_gui_exposes_mc_knobs():
     html = io.open(os.path.join(ROOT, 'gui', 'static', 'index.html'),
                    encoding='utf-8').read()
     assert 'mc_every' in html
+
+
+# ---- wiring: swap-MC must actually REACH the engine -------------------
+def _runner_src():
+    return io.open(os.path.join(ROOT, 'scripts', 'run_main_mace.py'),
+                   encoding='utf-8').read()
+
+
+def test_worker_branch_passes_mc_knobs():
+    """The spawn worker must carry mc_interval/mc_attempts into run_point.
+
+    On GPU grids (workers=2) the knobs were silently dropped before, so
+    swap-MC never ran where most production runs actually execute.
+    The worker also referenced the module globals `args`/`system` that do
+    not exist inside a spawned process -> NameError; they must be plain
+    parameters now.
+    """
+    src = _runner_src()
+    i0 = src.index('def _mp_worker(')
+    i1 = src.index('\ndef ', i0)
+    body = src[i0:i1]
+    assert 'mc_interval=mc_interval' in body, 'mc knobs not passed to run_point'
+    assert 'mc_attempts=mc_attempts' in body
+    assert 'getattr(args,' not in body, 'worker reads module-global args (NameError)'
+    assert 'system=system' in body
+    # spawn site must forward the CLI values
+    j = src.index('target=_mp_worker')
+    window = src[j:j + 1200]
+    assert 'mc_every' in window, 'spawn args do not forward --mc-every'
+    assert 'mc_attempts' in window
+
+
+def test_mc_sweep_runs_on_its_own_interval():
+    """Sweeps fire every mc_every MD steps, not once per thermo sample.
+
+    The old bucket logic lived inside collect(), which is attached at
+    thermo_interval: with mc_every < interval several buckets collapsed
+    into ONE sweep and the rearrangement crawled.
+    """
+    src = _runner_src()
+    assert 'dyn_md.attach(_mc_sweep' in src, 'no dedicated MC attach'
+    assert '_bucket' not in src, 'bucket-in-collect throttling is back'
+
+
+def test_mc_attempts_auto_rule():
+    """mc_attempts=0 -> one trial move per atom (textbook MC sweep)."""
+    assert op.mc_attempts_eff(0, 256) == 256
+    assert op.mc_attempts_eff(None, 32) == 32
+    assert op.mc_attempts_eff(-5, 32) == 32
+    assert op.mc_attempts_eff(10, 256) == 10
+    assert op.mc_attempts_eff('17', 64) == 17
+
+
+def test_gui_mc_attempts_defaults_to_auto():
+    srv = io.open(os.path.join(ROOT, 'gui', 'server.py'),
+                  encoding='utf-8').read()
+    assert "'mc_attempts': 0" in srv, 'FORM default must be 0 (auto)'
+    mcp = io.open(os.path.join(ROOT, 'gui', 'mcp_server.py'),
+                  encoding='utf-8').read()
+    import re
+    m = re.search(r"'mc_attempts': \{'type': 'integer', 'minimum': (\d+)",
+                  mcp)
+    assert m and m.group(1) == '0', 'mcp mc_attempts must allow 0 (auto)'
+    assert re.search(r"'mc_attempts': \{[^}]*'default': 0", mcp, re.S), \
+        'mcp mc_attempts default must be 0 (auto)'
+    html = io.open(os.path.join(ROOT, 'gui', 'static', 'index.html'),
+                   encoding='utf-8').read()
+    assert 'id="mc_attempts" type="number" min="0"' in html, \
+        'GUI input must accept 0 = auto'
