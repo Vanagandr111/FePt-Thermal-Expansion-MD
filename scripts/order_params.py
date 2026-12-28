@@ -336,6 +336,12 @@ def steinhardt_q(atoms, l, r_cut=None):
         got = _bonds_top12(atoms, r_max)
     if got is None:
         return float('nan')
+    return _q_from_bonds(got, l)
+
+
+def _q_from_bonds(got, l):
+    """q_l по уже найденным связям (общая часть steinhardt_q / steinhardt_qs)."""
+    from scipy.special import sph_harm_y
     i_idx, j_idx, vec, d, n = got
     theta = np.arccos(np.clip(vec[:, 2] / d, -1.0, 1.0))
     phi = np.arctan2(vec[:, 1], vec[:, 0])
@@ -353,6 +359,21 @@ def steinhardt_q(atoms, l, r_cut=None):
     per_atom = np.sqrt((4.0 * np.pi / (2 * l + 1)) *
                        np.sum(np.abs(q_bar[:, nz]) ** 2, axis=0))
     return float(per_atom.mean())
+
+
+def steinhardt_qs(atoms, ls=(4, 6), r_cut=None):
+    """Несколько q_l за ОДИН поиск соседей (q4 и q6 на thermo-шагах).
+
+    Результат совпадает с последовательными steinhardt_q(atoms, l)
+    бит-в-бит: те же связи, те же операции, тот же порядок.
+    """
+    r_max = float(r_cut) if r_cut else R_CUT_DEFAULT
+    got = _bonds_native(atoms, r_max)
+    if got is None:
+        got = _bonds_top12(atoms, r_max)
+    if got is None:
+        return tuple(float('nan') for _ in ls)
+    return tuple(_q_from_bonds(got, int(l)) for l in ls)
 
 
 def steinhardt_q6_real(atoms, r_cut=R_CUT_DEFAULT):

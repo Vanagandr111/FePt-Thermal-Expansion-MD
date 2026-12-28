@@ -20,6 +20,14 @@ if not exist "%TOOLS%" (
     echo  [1/4] buildtools venv exists
 )
 
+echo  [1b/4] Building Rust native DLL (native\build.py) ...
+"%TOOLS%" native\build.py
+if errorlevel 1 (
+    echo   ERROR: native build failed
+    pause
+    exit /b 1
+)
+
 echo  [2/4] Building dist\FePt-GUI.exe (one-file; torch/mace excluded on
 echo        purpose - the exe drives an external engine Python, so the
 echo        bundle stays small and clean) ...

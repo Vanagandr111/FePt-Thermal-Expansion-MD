@@ -71,7 +71,7 @@ import nanoparticle as npart                  # noqa: E402 (free-cluster generat
 from aniso_barostat import AnisoBerendsen, IsoBerendsen     # noqa: E402  (no torch)
 from order_params import (corner_indices_from_scaled,    # noqa: E402
                             layer_indices_from_scaled,
-                            bragg_williams, steinhardt_q,
+                            bragg_williams, steinhardt_q, steinhardt_qs,
                             mc_swap_sweep, mc_attempts_eff,
                             number_density,
                             long_range_order, order_summary,
@@ -1196,8 +1196,7 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
         _s_val = long_range_order(atoms, _lro_kind, float(comp),
                                   _init_scaled, int(nx or 1),
                                   int(ny or 1), int(nz or 1))
-        _q4 = steinhardt_q(atoms, 4)
-        _q6 = steinhardt_q(atoms, 6)
+        _q4, _q6 = steinhardt_qs(atoms, (4, 6))   # один поиск соседей
         _rho = number_density(atoms)
         _row = {'step': _step, 'S': None if _s_val != _s_val else round(float(_s_val), 4),
                 'q4': None if _q4 != _q4 else round(float(_q4), 4),
