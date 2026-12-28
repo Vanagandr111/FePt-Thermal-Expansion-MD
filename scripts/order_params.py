@@ -234,6 +234,88 @@ def _bonds_top12(atoms, r_max):
     return i_idx, j_idx, vec, d, n
 
 
+_NATIVE = None  # None = not tried; False = unavailable; else ctypes lib
+
+
+def _native_lib():
+    """ctypes-мост к native/bin/fept_native.dll (Rust, fast-anything a3)."""
+    global _NATIVE
+    if _NATIVE is None:
+        _NATIVE = False
+        try:
+            import ctypes
+            import os
+            path = os.path.normpath(os.path.join(
+                os.path.dirname(os.path.abspath(__file__)),
+                '..', 'native', 'bin', 'fept_native.dll'))
+            lib = ctypes.CDLL(path)
+            lib.fept_bonds.restype = ctypes.c_longlong
+            lib.fept_bonds.argtypes = [
+                ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p,
+                ctypes.c_double, ctypes.c_void_p, ctypes.c_void_p,
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+            _NATIVE = lib
+        except Exception:
+            _NATIVE = False
+    return _NATIVE
+
+
+def _native_bonds(atoms, r_max):
+    """Rust-поиск пар (замена ase.neighbor_list('ijSd')); None -> fallback."""
+    lib = _native_lib()
+    if lib is None:
+        return None
+    try:
+        n = len(atoms)
+        if n == 0:
+            return None
+        pos = np.ascontiguousarray(atoms.get_positions(), dtype=np.float64)
+        cell = np.ascontiguousarray(np.asarray(atoms.cell), dtype=np.float64)
+        cap = 128 * n
+        i_idx = np.empty(cap, dtype=np.int32)
+        j_idx = np.empty(cap, dtype=np.int32)
+        sv = np.empty(cap * 3, dtype=np.int32)
+        dv = np.empty(cap, dtype=np.float64)
+        m = lib.fept_bonds(n, pos.ctypes.data, cell.ctypes.data, float(r_max),
+                           i_idx.ctypes.data, j_idx.ctypes.data,
+                           sv.ctypes.data, dv.ctypes.data, cap)
+        if m < 0 or m > cap:
+            return None
+        return (i_idx[:m].astype(np.int64), j_idx[:m].astype(np.int64),
+                sv[:m * 3].reshape(m, 3).astype(np.int64), dv[:m])
+    except Exception:
+        return None
+
+
+def _bonds_native(atoms, r_max):
+    """Тот же результат, что _bonds_top12, но пары ищет Rust."""
+    native = _native_bonds(atoms, r_max)
+    if native is None:
+        return None
+    i_idx, j_idx, shift, d = native
+    good = d > 1e-8
+    i_idx, j_idx, shift, d = (i_idx[good], j_idx[good],
+                              shift[good], d[good])
+    if len(i_idx) == 0:
+        return None
+    pos = atoms.get_positions()
+    cell = np.asarray(atoms.cell)
+    vec = pos[j_idx] + shift.dot(cell) - pos[i_idx]
+    order = np.lexsort((d, i_idx))
+    i_idx, j_idx, vec, d = (i_idx[order], j_idx[order],
+                            vec[order], d[order])
+    n = len(atoms)
+    cnt = np.bincount(i_idx, minlength=n)
+    starts = np.repeat(np.cumsum(cnt) - cnt, cnt)
+    rank = np.arange(len(i_idx)) - starts
+    keep = rank < 12
+    i_idx, j_idx, vec, d = (i_idx[keep], j_idx[keep],
+                            vec[keep], d[keep])
+    if len(i_idx) == 0:
+        return None
+    return i_idx, j_idx, vec, d, n
+
+
 def steinhardt_q(atoms, l, r_cut=None):
     """Lechner-Dellago averaged q_l over all atoms with neighbours.
 
@@ -249,7 +331,9 @@ def steinhardt_q(atoms, l, r_cut=None):
     """
     from scipy.special import sph_harm_y
     r_max = float(r_cut) if r_cut else R_CUT_DEFAULT
-    got = _bonds_top12(atoms, r_max)
+    got = _bonds_native(atoms, r_max)
+    if got is None:
+        got = _bonds_top12(atoms, r_max)
     if got is None:
         return float('nan')
     i_idx, j_idx, vec, d, n = got

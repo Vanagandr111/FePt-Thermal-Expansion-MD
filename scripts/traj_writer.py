@@ -22,12 +22,65 @@ name keeps resolving as run_main_mace.xyz_frame.
 import numpy as np
 
 
+_NATIVE = None  # None = not tried yet; False = no native; else ctypes lib
+
+
+def _native_lib():
+    """ctypes-мост к native/bin/fept_native.dll (Rust, fast-anything a1)."""
+    global _NATIVE
+    if _NATIVE is None:
+        _NATIVE = False
+        try:
+            import ctypes
+            import os
+            here = os.path.dirname(os.path.abspath(__file__))
+            path = os.path.normpath(os.path.join(
+                here, '..', 'native', 'bin', 'fept_native.dll'))
+            lib = ctypes.CDLL(path)
+            lib.fept_xyz_frame.restype = ctypes.c_void_p
+            lib.fept_xyz_frame.argtypes = [
+                ctypes.c_char_p, ctypes.c_size_t, ctypes.c_size_t,
+                ctypes.c_void_p, ctypes.c_void_p,
+                ctypes.c_double, ctypes.c_int]
+            lib.fept_free.argtypes = [ctypes.c_void_p]
+            lib.fept_free.restype = None
+            _NATIVE = lib
+        except Exception:
+            _NATIVE = False
+    return _NATIVE
+
+
 def xyz_frame(symbols, positions, cell, energy=None):
     """One extended-XYZ frame (the standard OVITO/VMD/ASE read).
 
     Layout every XYZ program accepts: atom count, then one key
     line with Lattice/Properties/pbc, then symbol + x y z rows.
     """
+    lib = _native_lib()
+    if lib is not None:
+        try:
+            import ctypes
+            n = min(len(symbols), len(positions))
+            pos = np.asarray(positions, dtype=np.float64)
+            cell_a = np.asarray(cell, dtype=np.float64).reshape(-1)
+            if (pos.ndim == 2 and pos.shape[0] >= n and pos.shape[1] == 3
+                    and cell_a.size == 9
+                    and all(isinstance(s, str) and '\n' not in s
+                            for s in symbols[:n])):
+                pos_n = np.ascontiguousarray(pos[:n], dtype=np.float64)
+                cell_n = np.ascontiguousarray(cell_a, dtype=np.float64)
+                syms = '\n'.join(symbols[:n]).encode('utf-8')
+                ptr = lib.fept_xyz_frame(
+                    syms, len(symbols), n,
+                    pos_n.ctypes.data, cell_n.ctypes.data,
+                    0.0 if energy is None else float(energy),
+                    0 if energy is None else 1)
+                if ptr:
+                    out = ctypes.string_at(ptr).decode('utf-8')
+                    lib.fept_free(ptr)
+                    return out
+        except Exception:
+            pass
     lat = ' '.join('{:.6f}'.format(float(v))
                    for v in np.asarray(cell).reshape(-1))
     key = ('Lattice="{}" Properties=species:S:1:pos:R:3 '

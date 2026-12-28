@@ -101,3 +101,7 @@ proxy.json
 app_root.txt
 
 checkpoints/
+
+# Rust native build output (build: python native/build.py)
+native/bin/
+native/fept_native/target/
