@@ -41,7 +41,7 @@ molecular dynamics (MD). Two engines share one GUI:
   progress bar.
 
 **Read first:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — the full
-architecture for humans and AI agents; [`agent.md`](agent.md) — the agent
+architecture for humans and AI agents; [`AGENTS.md`](AGENTS.md) — the agent
 entry point (run, API, tests, traps).
 
 **Key output:** Lattice parameter $a(T)$ for $x_{\mathrm{Pt}} = 0.00$, $0.25$, $0.50$, $0.75$, $1.00$
@@ -564,7 +564,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §3 for the annotated map.
 
 ```
 FePt-Thermal-Expansion-MD/
-├── agent.md                        ← AI-agent entry point (run/API/tests/traps)
+├── AGENTS.md                        ← AI-agent entry point (run/API/tests/traps)
 ├── docs/
 │   ├── ARCHITECTURE.md             ← ★ full architecture for humans & agents
 │   ├── PHYSICAL_VALIDATION.md      ← protocol validation details
@@ -577,6 +577,9 @@ FePt-Thermal-Expansion-MD/
 │   ├── elements.py / potfile.py    ← element registry / atomic potential writes
 │   ├── tray.py                     ← tray + frozen relaunch
 │   └── static/index.html           ← SPA: 7 tabs (run/results/diag/deps/method/phases/about)
+├── native/                         ← Rust accelerator (cdylib; see AGENTS.md)
+│   ├── fept_native/src/lib.rs      ← fept_xyz_frame + fept_bonds (bit-exact)
+│   └── build.py                    ← builds native/bin/fept_native.dll (gitignored)
 ├── scripts/
 │   ├── run_main_mace.py            ← ★ MACE-MD engine (points, MC/MD, S/q4/q6,
 │   │                                  checkpoints, PNG/XYZ, CTE outputs)

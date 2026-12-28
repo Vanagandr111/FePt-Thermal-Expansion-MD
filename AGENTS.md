@@ -1,4 +1,4 @@
-# agent.md — FePt Thermal Expansion MD
+# AGENTS.md — FePt Thermal Expansion MD
 
 Точка входа для ИИ-агентов и людей. Обновляй вместе с кодом.
 **Полная архитектура (физика, модули, потоки, форматы, ловушки):
@@ -164,3 +164,77 @@ gui_status → gui_set_form → gui_estimate → gui_start_run
   extrapolated / guess` — не выдавай `guess` за измерение.
 - `.lmp` читает `scripts/lmpdata.py` — единственный источник формата.
 - Результаты — `results_mace_<stamp>/` (форматы: docs/ARCHITECTURE.md §7).
+
+
+---
+
+## Rust-ускоритель (native/fept_native)
+
+**Что это.** Крейт `native/fept_native` — cdylib на Rust (только std, без внешних
+зависимостей). C-экспорт: `fept_xyz_frame` (строка extended-XYZ кадра),
+`fept_bonds` (пары атомов с периодическими образами: i, j, shift-вектор, d),
+`fept_free` (освободить строку).
+
+**Зачем и что даёт.**
+- `scripts/order_params.py::steinhardt_q` (q4/q6 Штейнхардта) — 72% времени
+  расчётной нагрузки; внутри `ase.neighbor_list('ijSd')` — 61%. Rust-поиск пар
+  `_native_bonds` → `_bonds_native` заменяет его: **q4/q6 в 4–6× быстрее на
+  вызове** (0.076 → 0.013 с на 256 атомах) и **бит-в-бит** с ASE (counts,
+  multiset (i,j,S,d), q4=0.19094065395649329, q6=0.57452425971406984).
+- `scripts/traj_writer.py::xyz_frame` — Python-цикл форматирования кадра
+  заменён `fept_xyz_frame` (4000 кадров/точка), строки совпадают 1:1.
+- `steinhardt_qs(atoms, (4, 6))` — q4 и q6 за **один** поиск соседей:
+  34.9 → 25.4 мс на пару (бит-в-бит; движок использует его на thermo-шагах).
+- Порядок пар из Rust не совпадает с ASE — это норма: `steinhardt_q` от
+  порядка не зависит (проверено: случайная перестановка → тот же float).
+
+**Обёртки (ctypes):** `order_params._native_lib / _native_bonds / _bonds_native /
+_q_from_bonds / steinhardt_qs`; `traj_writer._native_lib` + `xyz_frame`.
+
+## Сборка и зависимости
+
+- Нужен **Rust**: `rustc`/`cargo` (на Windows ещё MSVC-линкер; `native/build.py`
+  сам вызывает `vcvars64.bat`).
+- Команда: `python native/build.py` → `native/bin/fept_native.dll`.
+- `native/bin/` и `native/fept_native/target/` — в `.gitignore`. **DLL и target в
+  Git не коммитить**: собирается локально.
+- `build_exe.bat` (шаг `[1b/4]`) вызывает `native/build.py` до PyInstaller;
+  `FePt-GUI.spec` пакует `('native/bin', 'native/bin')` — DLL едет внутри
+  однофайлового `FePt-GUI.exe`.
+
+## Fallback и правила правок для агентов
+
+- Без DLL всё работает: `_native_lib()` → `None` → чистый Python-путь
+  (медленнее, но бит-в-бит, без исключений). Проверка: переименуй
+  `native/bin/fept_native.dll` и запусти.
+- Правишь `order_params.py` (PBC/соседи/Штейнхардт) или `traj_writer.py`
+  (формат кадра) — **синхронизируй Rust и Python-fallback** и проверяй:
+  эталон ГЦК **q4 = 0.1909, q6 = 0.5745**; тест без DLL проходит.
+- Формат float в Rust: `format!("{:.6}", v)` (не `{:.2f}`), NaN → `"nan"`.
+
+## Правила проекта
+
+- **CUDA Graphs запрещены** на Windows/WDDM (`torch.compile(mode='reduce-overhead')`,
+  обычный `max-autotune`): OOM/TDR BSoD. Разрешено: eager, `default`,
+  `max-autotune-no-cudagraphs`.
+- **Не вставлять `torch.cuda.empty_cache()` в цикл шагов MD** (только один раз
+  до/после, между температурными точками — он синхронизирует CPU↔GPU).
+- CUDA-тесты (`pytest -m slow`) — **в один поток** (несколько процессов на 8 GiB → OOM).
+- Терминология: в UI/логах/отчётах — «расчёт», не «прогон».
+- MACE: `MACECalculator` всегда `compute_stress=True` в том же проходе —
+  стресс ≈ бесплатен (прямое сравнение 123.7 vs 123.8 мс); оптимизации
+  «реже stress» смысла не имеют.
+- `cuequivariance` несовместим с mace 0.3.16: `enable_cueq=True` →
+  AttributeError (`SegmentedPolynomialNaive` без `buffer_num_segments`).
+- Окружение `.venv-mace`: python 3.14, torch 2.11.0+cu128, mace 0.3.16,
+  ase 3.29, matscipy 1.3.1, numpy 2.5.4, scipy 1.18.1, vesin отсутствует.
+
+## Итоги MACE-оптимизаций (29.12.2026)
+
+- Контрольная точка (256 Pt, 300 K, seed 42): `ms/step=68.4`, a(300 K)=3.98604 Å,
+  peak VRAM alloc 985 MB / reserved 1038 MB.
+- Разбивка шага: силы 54.2 мс; полный шаг MTKNPT 57.8 мс (оверхед 3.8 мс);
+  neighbor list (matscipy) 8.1 мс/шаг (14%).
+- Сделано: `steinhardt_qs`; exe пакует native DLL.
+- Не дало выигрыша: `enable_cueq` (несовместимость), «реже stress» (стресс бесплатен);
+  батчинг 2–4 систем — в проверке.
