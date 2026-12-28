@@ -231,10 +231,22 @@ _q_from_bonds / steinhardt_qs`; `traj_writer._native_lib` + `xyz_frame`.
 
 ## Итоги MACE-оптимизаций (29.12.2026)
 
-- Контрольная точка (256 Pt, 300 K, seed 42): `ms/step=68.4`, a(300 K)=3.98604 Å,
-  peak VRAM alloc 985 MB / reserved 1038 MB.
-- Разбивка шага: силы 54.2 мс; полный шаг MTKNPT 57.8 мс (оверхед 3.8 мс);
-  neighbor list (matscipy) 8.1 мс/шаг (14%).
-- Сделано: `steinhardt_qs`; exe пакует native DLL.
-- Не дало выигрыша: `enable_cueq` (несовместимость), «реже stress» (стресс бесплатен);
-  батчинг 2–4 систем — в проверке.
+Контрольная точка: 256 Pt, 300 K, seed 42 (MACE-MPA-0 medium, compiled fp16).
+
+| Метрика | ДО | ПОСЛЕ |
+|---|---|---|
+| ms/step (движок) | 68.4 | 66.7 |
+| a(300 K), Å | 3.98604 | 3.98599 (Δ 0.001%) |
+| alloc / reserved, MB | 985 / 1038 | 988 / 1058 |
+| q4+q6 на пару (256 ат.) | 34.9 мс | 25.4 мс (`steinhardt_qs`) |
+| forces | 54.2 мс | — |
+| полный шаг MTKNPT | 57.8 мс (оверхед 3.8 мс) | — |
+
+- Разбивка шага ДО: neighbour list (matscipy) 8.1 мс/шаг (14%); stress бесплатен
+  (`compute_stress=True` всегда в том же проходе: 123.7 vs 123.8 мс).
+- Батчинг 2–4 систем (uncompiled, 256 атомов): K=1 122.4 мс (8.2 шаг/с),
+  K=2 124.7 мс (16.0 → **1.96×**), K=4 218.3 мс (18.3 → **2.24×**);
+  VRAM 796 / 1528 / 2999 MB. Compiled-батч требует адаптации (torch.compile
+  под новые формы; нужны training=True и requires_grad на positions/node_attrs).
+- Не дало выигрыша: `enable_cueq` (несовместимость mace 0.3.16 ↔ cuequivariance
+  0.11.1), «реже stress» (стресс бесплатен).
