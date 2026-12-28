@@ -167,3 +167,30 @@ def test_gui_mc_attempts_defaults_to_auto():
                    encoding='utf-8').read()
     assert 'id="mc_attempts" type="number" min="0"' in html, \
         'GUI input must accept 0 = auto'
+
+
+def test_mc_every_defaults_on():
+    """Rearrangement must be ON by default (v2.5.4, user rule).
+
+    Atoms frozen in place with no exchange channel are unphysical.
+    The 900 K proof run with mc_every=0 produced a flat S=0.0781
+    (random A1 baseline) and mc_acc=null: pure MD orders nothing.
+    0 stays the explicit opt-out for pure-MSD/D validation runs.
+    """
+    srv = io.open(os.path.join(ROOT, 'gui', 'server.py'),
+                  encoding='utf-8').read()
+    assert "'mc_every': 10" in srv, 'FORM default must be 10 (reorder on)'
+    mcp = io.open(os.path.join(ROOT, 'gui', 'mcp_server.py'),
+                  encoding='utf-8').read()
+    import re
+    ms = re.findall(r"'mc_every': \{'type': 'integer', 'minimum': 0, "
+                    r"'default': (\d+)", mcp)
+    assert len(ms) >= 2 and all(d == '10' for d in ms), \
+        'both mcp schemas must default mc_every to 10 (on): %r' % (ms,)
+    html = io.open(os.path.join(ROOT, 'gui', 'static', 'index.html'),
+                   encoding='utf-8').read()
+    m = re.search(r'id="mc_every"[^>]*value="(\d+)"', html)
+    assert m and m.group(1) == '10', 'GUI input default must be 10 (on)'
+    src = _runner_src()
+    m = re.search(r"--mc-every', type=int, default=(\d+)", src)
+    assert m and m.group(1) == '10', 'CLI --mc-every default must be 10'

@@ -330,9 +330,10 @@ FORM = {
     # 0 = fixed shape (isotropic MTK) for comparison with older runs
     'aniso': 1,
     # swap-MC chemical rearrangement (A1 <-> L1_0/L1_2): attempt a
-    # Fe<->Pt swap every N MD steps; 0 = OFF (plain MD keeps MSD/D -
-    # there are no vacancies in the cell to move atoms on ps scales).
-    'mc_every': 0, 'mc_attempts': 0,
+    # Fe<->Pt swap every N MD steps. Default 10 = ON (v2.5.4): atoms
+    # frozen with no exchange channel are unphysical. 0 = OFF for pure
+    # MSD/D validation runs (plain MD: no vacancies on ps scales).
+    'mc_every': 10, 'mc_attempts': 0,
     # simulation system: 'fept' = Fe-Pt binary (default), 'cu' = pure copper
     'system': 'fept',
 }
@@ -1982,7 +1983,7 @@ def start_run(params):
         comp = 0.0
         cell_kind = 'a1'
     aniso = bool(int(merged.get('aniso') or 0))
-    mc_every = int(merged.get('mc_every', 0) or 0)
+    mc_every = int(merged.get('mc_every', 10) or 0)
     mc_attempts = int(merged.get('mc_attempts', 0) or 0)
     eq = int(merged.get('eq', 500))
     prod = int(merged.get('prod', 1000))
@@ -2069,13 +2070,18 @@ def start_run(params):
             cmd.append('--aniso')      # deprecated no-op (default now)
         else:
             cmd.append('--iso-cell')   # explicit fixed-shape opt-out
+        # always forward the knobs: the CLI default is 10 (ON), so an
+        # explicit GUI opt-out (0) must still reach the engine.
+        cmd += ['--mc-every', str(mc_every),
+                '--mc-attempts', str(max(0, mc_attempts))]
         if mc_every > 0:
-            cmd += ['--mc-every', str(mc_every),
-                    '--mc-attempts', str(max(0, mc_attempts))]
             log('[gui] swap-MC: Fe<->Pt attempts every {} steps, '
                 '{} per sweep (A1 <-> L1_0 rearrangement; 0 = auto: '
                 'one attempt per atom; MSD/D is skipped while swaps '
                 'are on)'.format(mc_every, max(0, mc_attempts)))
+        else:
+            log('[gui] swap-MC OFF (mc_every=0): plain MD, MSD/D kept, '
+                'no chemical rearrangement')
         if not compile_enabled():
             cmd.append('--no-compile')
             log('[gui] torch.compile OFF for this run (default; '
@@ -2322,7 +2328,7 @@ def progress_summary():
 
 
 # --------------------- app status (ok / warn / error / update) ----------
-APP_VERSION = '2.5.3'
+APP_VERSION = '2.5.4'
 
 # UI languages. Russian is the default AND the only one shipped today;
 # the selector reads this table, so adding a locale is one tuple.

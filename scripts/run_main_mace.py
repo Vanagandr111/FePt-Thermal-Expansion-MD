@@ -1974,9 +1974,10 @@ def main():
                     help='autosave every N MD steps (0 = off)')
     ap.add_argument('--ckpt-dir', default=None,
                     help='folder for autosaves')
-    ap.add_argument('--mc-every', type=int, default=0,
+    ap.add_argument('--mc-every', type=int, default=10,
                     help='hybrid MC/MD: swap Fe<->Pt every N MD steps '
-                         '(0 = off)')
+                         '(default 10 = ON; 0 = off, plain MD keeps '
+                         'MSD/D)')
     ap.add_argument('--mc-attempts', type=int, default=0,
                     help='Metropolis swap attempts per MC sweep '
                          '(0 = auto: one attempt per atom, a textbook '

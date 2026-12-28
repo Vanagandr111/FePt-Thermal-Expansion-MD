@@ -198,8 +198,10 @@ they do not compute coexistence densities. Sources: articles.md section C.
 - **Implementation.** `--mc-every N --mc-attempts K` (GUI field
   «Перестройка A1 <-> L1_0 (swap-MC)») inserts a Metropolis Fe<->Pt
   swap sweep every N MD steps (`order_params.mc_swap_sweep`, energy-only
-  trials — no stress/autograd per attempt). Default `mc_every=0` (off):
-  while swaps are on, MSD/D is skipped (swap moves are not physical
+  trials — no stress/autograd per attempt). Default `mc_every=10`
+  (ON since v2.5.4: atoms frozen with no exchange channel are
+  unphysical); `0` = explicit opt-out for pure-MSD/D validation runs.
+  While swaps are on, MSD/D is skipped (swap moves are not physical
   diffusion and would fake D).
 - **What made ordering actually reachable (v2.5.3).** Three defects
   blocked it and are now fixed:
@@ -254,6 +256,17 @@ they do not compute coexistence densities. Sources: articles.md section C.
     sublattice freeze on this time scale. Follow-up run at 900 K
     (experimental ordering window 490-750 C) is the acceptance test;
     wall time 7988 s (5.2 s/step incl. MC sweeps, CPU).
+  - **MACE real run, pure-MD negative control, 900 K (v2.5.4
+    evidence):** 256-atom FePt 50/50, grid=4, T = 900 K, `--mc-every 0`
+    (the GUI default was still 0 in that build), eq 500 + prod 1000
+    steps, GPU (cuda, fp16, MACE-matpes-r2scan-0-medium), 1953 s.
+    Result: S flat at **0.0781** on all 18 samples (random A1
+    baseline), `mc_acc = null`, `order_state = A1`, while q6 ~ 0.52 and
+    rho ~ 0.070 confirm the cell stayed a solid — atoms only vibrated
+    around their sites. This is textbook plain-MD behaviour: no
+    exchange channel, no ordering, at any temperature. The run is the
+    negative control that motivated `mc_every=10` as the default
+    (v2.5.4): rearrangement is ON unless the user opts out for MSD/D.
 - **Honest limits.** 0.7/0.3 are indicators (ideal = 1.0, random ~ 0),
   not a coexistence calculation. swap-MC kinetics is NOT calibrated to
   real FePt diffusion time scales: it samples the equilibrium chemical
@@ -262,4 +275,4 @@ they do not compute coexistence densities. Sources: articles.md section C.
 
 ---
 
-*Last updated: 27 Dec 2026 (v2.5.3: swap-MC wiring/auto attempts — ordering reachable; phase-transition detection v2.5.2; chemical ordering A1 <-> L1_0 swap-MC)*
+*Last updated: 28 Dec 2026 (v2.5.4: swap-MC ON by default (mc_every=10) + 900 K pure-MD negative control; v2.5.3: swap-MC wiring/auto attempts — ordering reachable; phase-transition detection v2.5.2; chemical ordering A1 <-> L1_0 swap-MC)*

@@ -2,7 +2,7 @@
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![LAMMPS](https://img.shields.io/badge/LAMMPS-2Aug2023-orange)](https://www.lammps.org/)
-[![Release v2.5.3](https://img.shields.io/badge/release-v2.5.3-brightgreen)](https://github.com/Vanagandr111/FePt-Thermal-Expansion-MD/releases/tag/v2.5.3)
+[![Release v2.5.4](https://img.shields.io/badge/release-v2.5.4-brightgreen)](https://github.com/Vanagandr111/FePt-Thermal-Expansion-MD/releases/tag/v2.5.4)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
 This repository contains the complete pipeline for computing lattice parameters and
@@ -13,6 +13,11 @@ molecular dynamics (MD). Two engines share one GUI:
   potentials (MACE-MP / MatPES) on CUDA (fp16/bf16/fp32), CPU as a fallback;
   the classical **LAMMPS** pipeline (MEAM/EAM, CPU) stays available as the
   legacy mode.
+- **v2.5.4** turns rearrangement ON by default: `mc_every=10` (a Metropolis
+  Fe<->Pt sweep every 10 MD steps) in GUI, CLI and MCP — atoms frozen with
+  no exchange channel are unphysical; `0` is the explicit opt-out for pure
+  MSD/D runs. Proven by a 900 K pure-MD negative control: S flat at 0.0781,
+  `order_state=A1`, no ordering at all.
 - **v2.5.3** makes A1 <-> L1_0 rearrangement actually reachable: swap-MC
   sweeps now run every N MD steps on their own cadence, `mc_attempts=0`
   means one trial per atom (a textbook MC sweep), and the GPU worker
@@ -36,7 +41,7 @@ for each composition.
 
 ---
 
-## Web GUI (v2.5.3)
+## Web GUI (v2.5.4)
 
 One window for the whole pipeline — mode switch, dependencies, run form,
 live console, charts:
@@ -110,7 +115,7 @@ or `.venv-mace/Scripts/python.exe gui/server.py` / `python3 gui/server.py`.
   excluded - the GUI drives an external engine Python, so the bundle
   stays small and clean). `build_exe.bat` builds it and smoke-tests the
   result on :8321; ready-made builds ship as the release asset
-  [v2.5.3](https://github.com/Vanagandr111/FePt-Thermal-Expansion-MD/releases/tag/v2.5.3).
+  [v2.5.4](https://github.com/Vanagandr111/FePt-Thermal-Expansion-MD/releases/tag/v2.5.4).
   On hosts with Smart App Control the local build may be held by the
   OS policy — use `run_gui.bat` in that case.  On start the exe POPS a
   visible browser window (cmd `start` -> `os.startfile` ->
