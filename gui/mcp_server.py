@@ -94,7 +94,9 @@ TOOLS = [
                                             'Fe<->Pt swaps every N MD '
                                             'steps; default 10 = ON (frozen '
                                             'atoms are unphysical); 0 = off '
-                                            '(plain MD, MSD/D kept)'},
+                                            '(plain MD, MSD/D kept); smaller '
+                                            'N costs more: every sweep is '
+                                            'one energy eval per atom'},
                 'mc_attempts': {'type': 'integer', 'minimum': 0,
                                 'default': 0,
                                 'description': 'swap attempts per sweep '
@@ -169,7 +171,9 @@ TOOLS = [
                                             'Fe<->Pt swaps every N MD '
                                             'steps; default 10 = ON (frozen '
                                             'atoms are unphysical); 0 = off '
-                                            '(plain MD, MSD/D kept)'},
+                                            '(plain MD, MSD/D kept); smaller '
+                                            'N costs more: every sweep is '
+                                            'one energy eval per atom'},
                 'mc_attempts': {'type': 'integer', 'minimum': 0,
                                 'default': 0,
                                 'description': 'swap attempts per sweep '

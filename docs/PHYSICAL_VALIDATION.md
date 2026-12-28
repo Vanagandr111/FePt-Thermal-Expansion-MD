@@ -203,6 +203,13 @@ they do not compute coexistence densities. Sources: articles.md section C.
   unphysical); `0` = explicit opt-out for pure-MSD/D validation runs.
   While swaps are on, MSD/D is skipped (swap moves are not physical
   diffusion and would fake D).
+  Since v2.5.5 the engine prints per-sweep telemetry
+  `[mc] step=… sweep N attempts in X s (… ms/att) … -> … s/step`
+  (the first sweep always: cost projection), a watchdog
+  `[order] … win=… s/step mc_sweep=…s gpu_mem=…GB`, and progress in
+  the barostat settle gate `[eq] settle +N steps …` — the run at
+  `mc_every=1` of 28 Dec (256 evals/step, silent between thermo rows,
+  looked frozen for 4 h) must never look frozen again.
 - **What made ordering actually reachable (v2.5.3).** Three defects
   blocked it and are now fixed:
   1. *Sweeps were throttled by the thermo interval.* The sweep lived

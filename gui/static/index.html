@@ -746,7 +746,7 @@ canvas.pulse{width:100%;height:auto;background:#0d141b;border:1px solid #1d2b38;
         <div class="cellrow">
           <input id="mc_every" type="number" min="0" step="1" value="10"
                  placeholder="шаг (10 = вкл, 0 = выкл)"
-                 title="Делать sweep обменов Fe&lt;-&gt;Pt каждые N шагов МД. По умолчанию 10 — перестройка включена; 0 = выключено (чистая МД, считаются MSD/D)">
+                 title="Делать sweep обменов Fe&lt;-&gt;Pt каждые N шагов МД. По умолчанию 10 — перестройка включена; 0 = выключено (чистая МД, считаются MSD/D). Меньше N — чаще и дороже: sweep = одна оценка энергии на атом (256 ат. -> 256 оценок на N шагов; N=1 это ~+4 с/шаг на RTX 3070 Ti)">
           <input id="mc_attempts" type="number" min="0" step="1" value="0"
                  title="Число попыток обмена за один sweep (0 = авто: одна попытка на атом)">
         </div>

@@ -2,7 +2,7 @@
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![LAMMPS](https://img.shields.io/badge/LAMMPS-2Aug2023-orange)](https://www.lammps.org/)
-[![Release v2.5.4](https://img.shields.io/badge/release-v2.5.4-brightgreen)](https://github.com/Vanagandr111/FePt-Thermal-Expansion-MD/releases/tag/v2.5.4)
+[![Release](https://img.shields.io/badge/release-v2.5.5-brightgreen)](https://github.com/Vanagandr111/FePt-Thermal-Expansion-MD/releases)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
 This repository contains the complete pipeline for computing lattice parameters and
@@ -13,6 +13,15 @@ molecular dynamics (MD). Two engines share one GUI:
   potentials (MACE-MP / MatPES) on CUDA (fp16/bf16/fp32), CPU as a fallback;
   the classical **LAMMPS** pipeline (MEAM/EAM, CPU) stays available as the
   legacy mode.
+- **v2.5.5 — anti-freeze telemetry for `mc_every=1`** (the 28 Dec run that
+  looked hung for 4 h): the engine now prints per-sweep telemetry
+  `[mc] step=… sweep256 attempts in4.1s (16 ms/att) … -> ~4.10 s/step`
+  (the FIRST sweep always — that is the cost projection), a watchdog
+  `[order] … win=… s/step mc_sweep=…s gpu_mem=…GB`, and progress inside
+  the barostat settle gate `[eq] settle +N steps: P=… T=…`. Cause: a sweep
+  on EVERY MD step = 256 energy evals (~+4 s/step), engine silent between
+  thermo rows (100 steps) and inside the settle gate (up to 2000 steps).
+  `mc_every` cost is now in the GUI tooltip.
 - **v2.5.4** turns rearrangement ON by default: `mc_every=10` (a Metropolis
   Fe<->Pt sweep every 10 MD steps) in GUI, CLI and MCP — atoms frozen with
   no exchange channel are unphysical; `0` is the explicit opt-out for pure
@@ -41,7 +50,7 @@ for each composition.
 
 ---
 
-## Web GUI (v2.5.4)
+## Web GUI (v2.5.5)
 
 One window for the whole pipeline — mode switch, dependencies, run form,
 live console, charts:
@@ -115,7 +124,7 @@ or `.venv-mace/Scripts/python.exe gui/server.py` / `python3 gui/server.py`.
   excluded - the GUI drives an external engine Python, so the bundle
   stays small and clean). `build_exe.bat` builds it and smoke-tests the
   result on :8321; ready-made builds ship as the release asset
-  [v2.5.4](https://github.com/Vanagandr111/FePt-Thermal-Expansion-MD/releases/tag/v2.5.4).
+  [v2.5.5](https://github.com/Vanagandr111/FePt-Thermal-Expansion-MD/releases/tag/v2.5.5).
   On hosts with Smart App Control the local build may be held by the
   OS policy — use `run_gui.bat` in that case.  On start the exe POPS a
   visible browser window (cmd `start` -> `os.startfile` ->

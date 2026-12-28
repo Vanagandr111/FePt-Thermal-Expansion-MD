@@ -194,3 +194,23 @@ def test_mc_every_defaults_on():
     src = _runner_src()
     m = re.search(r"--mc-every', type=int, default=(\d+)", src)
     assert m and m.group(1) == '10', 'CLI --mc-every default must be 10'
+
+
+def test_mc_sweep_telemetry_and_settle_liveness():
+    """mc_every=1 must never look frozen (the 4 h 'hang' of 28 Dec).
+
+    With mc_every=1 every MD step costs a full 256-attempt sweep
+    (~256 energy evals, ~+4 s/step on the RTX 3070 Ti), and the
+    barostat settle gate after eq can add up to 2000 more steps.
+    The engine used to stay silent between thermo rows (100 steps),
+    so a slow point looked like a dead process. Now it prints:
+    per-sweep timing with an s/step cost projection, a window
+    s/step + GPU-memory watchdog on [order] lines, and progress
+    inside the settle gate.
+    """
+    src = _runner_src()
+    assert '[mc] step=' in src, 'no per-sweep telemetry line'
+    assert 'ms/att' in src, 'no per-attempt cost in the telemetry'
+    assert 'win=' in src, 'no window s/step watchdog'
+    assert 'max_memory_allocated' in src, 'no GPU-memory watchdog'
+    assert '[eq] settle' in src, 'silent barostat settle gate'

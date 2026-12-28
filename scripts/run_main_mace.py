@@ -1094,16 +1094,36 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
     # A pinned sublattice reported S = -1/3 for a perfectly ordered
     # L1_2 cell whose order simply lives on another sublattice.
     _ph = {'on': bool(mc_interval), 'mc_every': int(mc_interval or 0),
-           'acc': float('nan'), 'rows': []}
+           'acc': float('nan'), 'rows': [],
+           # v2.5.5 anti-freeze telemetry: sweep timing + window watchdog
+           'sweep_logged': False, 'w_t': None, 'w_s': None}
     _rng = np.random.default_rng(seed)
 
     def _mc_sweep():
         sym = atoms.get_chemical_symbols()
         idx_fe = [i for i, s in enumerate(sym) if s == 'Fe']
         idx_pt = [i for i, s in enumerate(sym) if s == 'Pt']
+        _n_att = mc_attempts_eff(mc_attempts, len(atoms))
+        _t0 = time.time()
         _ph['acc'] = mc_swap_sweep(
             atoms, atoms.calc, max(1.0, float(T)),
-            mc_attempts_eff(mc_attempts, len(atoms)), idx_fe, idx_pt, _rng)
+            _n_att, idx_fe, idx_pt, _rng)
+        # v2.5.5: one sweep = one energy eval per atom, so mc_every=1
+        # costs 256 evals/step. Silence here made that look like a DEAD
+        # process (the 4 h 'hang' of 28 Dec). Print the first sweep
+        # always (cost projection), then every slow or 100th step.
+        _dt = time.time() - _t0
+        _ph['sweep_s'] = _dt
+        _st = int(getattr(dyn_md, 'nsteps', 0))
+        if (not _ph['sweep_logged']) or _dt >= 1.0 or _st % 100 == 0:
+            _ph['sweep_logged'] = True
+            print('[mc] step={} sweep {} attempts in {:.1f}s '
+                  '({:.0f} ms/att) acc={:.1%} -> ~{:.2f} s/step at '
+                  'mc_every={}'.format(
+                      _st, _n_att, _dt, 1000.0 * _dt / max(1, _n_att),
+                      float(_ph['acc']) if _ph['acc'] == _ph['acc'] else 0.0,
+                      _dt / max(1, int(_ph['mc_every'])),
+                      int(_ph['mc_every'])), flush=True)
 
     def collect():
         # xyz_fh is assigned below on write errors -> must be nonlocal,
@@ -1187,9 +1207,25 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
                            else round(float(_ph['acc']), 3))}
         _ph['rows'].append(_row)
         if _ph['on'] and _step % max(200, _ph['mc_every'] * 5) == 0:
-            print('[order] step={} S={} q6={} rho={} mc_acc={}'.format(
-                _row['step'], _row['S'], _row['q6'], _row['rho'],
-                _row['mc_acc']), flush=True)
+            # v2.5.5 watchdog: window s/step + GPU memory keep a slow
+            # point visibly alive and expose eval-time degradation.
+            _now = time.time()
+            _win = (float('nan') if _ph['w_t'] is None else
+                    (_now - _ph['w_t']) / max(1, _step - int(_ph['w_s'])))
+            _ph['w_t'], _ph['w_s'] = _now, _step
+            _gpu = ''
+            try:
+                import torch
+                if torch.cuda.is_available():
+                    _gpu = ' gpu_mem={:.1f}GB'.format(
+                        torch.cuda.max_memory_allocated() / 1e9)
+            except Exception: # noqa: BLE001
+                pass
+            print('[order] step={} S={} q6={} rho={} mc_acc={} '
+                  'win={:.2f} s/step mc_sweep={:.1f}s{}'.format(
+                      _row['step'], _row['S'], _row['q6'], _row['rho'],
+                      _row['mc_acc'], _win,
+                      float(_ph.get('sweep_s') or 0.0), _gpu), flush=True)
 
     collect()  # t=0 point into records only (no frame yet: the attached
     # collector fires once more at nsteps==0 right when run() starts)
@@ -1213,6 +1249,13 @@ def run_point(calc, comp, T, eq_steps, prod_steps, thermo_interval,
                 dyn_md.run(20)
                 vals.append(pressure_bar(atoms))
                 temps.append(atoms.get_temperature())
+                # v2.5.5: this gate can run up to 2000 extra steps;
+                # without a line every 20 steps the point looks frozen.
+                print('[eq] settle +{} steps: P_last={:+.0f} bar, '
+                      'T_last={:.0f} K (gate |P|<=1500 bar, '
+                      '|T-T0|<=20 K)'.format(
+                          extra + 20 * (_ + 1), vals[-1], temps[-1]),
+                      flush=True)
             extra += 200
             p_eq = float(np.mean(vals))
             t_eq = float(np.mean(temps))
